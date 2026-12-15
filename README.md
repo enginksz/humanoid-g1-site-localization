@@ -105,12 +105,13 @@ python3 tools/nav_bench.py --scene nav_clutter --seeds 0 1 2 3 4    # navigation
 python3 -m sim.closed_loop --scene outdoor --est 4d_leg --nav mppi --nav-dyn doppler+raycast --out results/x
 ```
 ## Future Work
-Potensial extensions inclde:
-- Visual feature tracking /  visual odometry
-- Visual-inertial constrains
-- Tightly coupled LİIDAR-visual-kinematic state estimation
-- Cam-LIDAR calibration and sync
-- etc
+Potential extensions include:
+- Visual feature tracking / visual odometry
+- Visual-inertial constraints
+- Tightly coupled LiDAR-visual-kinematic state estimation
+- Camera-LiDAR calibration and synchronization
+- Validation on real G1 / FMCW LiDAR recordings (everything here is simulated)
+- More seeds, with confidence intervals (`tools/stats.py`)
 
 
 ## Licenses
