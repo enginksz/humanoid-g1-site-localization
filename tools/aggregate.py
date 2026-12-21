@@ -10,6 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stats import bootstrap_ci  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCENES = ["slab", "dynamic", "sliding", "corridor", "corridor_boards", "roof", "roof_boards", "outdoor"]
 METHODS = ["fastlio2", "fmcw3d", "fmcw4d", "legekf", "fmcw3d_leg", "fmcw3d_leg_pg", "fmcw4d_leg_ng", "fmcw4d_leg"]
@@ -37,10 +40,11 @@ def main():
             ate = np.array([v["ate_rmse"] for v in vals])
             end = np.array([v["final_err_pct"] for v in vals])
             agg.setdefault(s, {})[m] = dict(n=len(vals), ate_mean=float(ate.mean()), ate_std=float(ate.std()),
-                                           end_pct_mean=float(end.mean()), end_pct_std=float(end.std()))
+                                           end_pct_mean=float(end.mean()), end_pct_std=float(end.std()),
+                                           ate_ci=list(bootstrap_ci(ate)[1:]))
     (ROOT / "results" / "aggregate.json").write_text(json.dumps(agg, indent=2))
 
-    lines = [f"ATE RMSE [m] (SE3-aligned), mean ± std over {len(sums)} seeds. Best per scene in bold.\n",
+    lines = [f"ATE RMSE [m] (SE3-aligned), mean ± std [95% bootstrap CI of the mean] over {len(sums)} seeds. Best per scene in bold.\n",
              "| method | " + " | ".join(SCENES) + " |", "|---|" + "---|" * len(SCENES)]
     best = {s: min(agg[s], key=lambda m: agg[s][m]["ate_mean"]) for s in agg}
     for m in METHODS:
@@ -50,7 +54,8 @@ def main():
             if r is None:
                 cells.append("–")
                 continue
-            c = f"{r['ate_mean']:.3f} ± {r['ate_std']:.3f}"
+            lo, hi = r["ate_ci"]
+            c = f"{r['ate_mean']:.3f} ± {r['ate_std']:.3f} [{lo:.3f}, {hi:.3f}]"
             cells.append(f"**{c}**" if best[s] == m else c)
         lines.append(f"| {NAMES[m]} | " + " | ".join(cells) + " |")
     lines += ["", "End-point drift [% of path], first-pose aligned (no loop closure), mean ± std.\n",

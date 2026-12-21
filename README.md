@@ -76,7 +76,7 @@ the difference appears exactly where sensing is weak.
 | Path | What |
 |---|---|
 | `sim/` | MuJoCo scenes (building floor, corridor, roof, open energy site, navigation benchmark), sensor models (FMCW LiDAR with Doppler, IMU, encoders), recorder, closed loop, **online map + MPPI navigator** (`nav.py`) |
-| `tools/` | leg odometry, prior-map localizer, loop closure, **map evaluation** (`elevmap.py`), navigation benchmark, plots, ROS 2 bag export / live publishing |
+| `tools/` | leg odometry, prior-map localizer, loop closure, **map evaluation** (`elevmap.py`), MSCKF / VIO (`msckf.py`, `vio_*.py`), navigation benchmark, plots, ROS 2 bag export / live publishing |
 | `fmcw_lio_standalone/` | ROS-free build of FMCW-LIO; our additions (leg velocity update, Doppler slip gate) as **patches** |
 | `fast_lio_standalone/` | ROS-free build of FAST-LIO2 (GPL-2.0, see its LICENSE) |
 | `figures/` | Key figures and the demo video |
@@ -103,15 +103,22 @@ python3 tools/run_all.py --scenes dynamic                           # every esti
 python3 tools/elevmap.py --scene dynamic                            # maps vs. ground truth
 python3 tools/nav_bench.py --scene nav_clutter --seeds 0 1 2 3 4    # navigation benchmark
 python3 -m sim.closed_loop --scene outdoor --est 4d_leg --nav mppi --nav-dyn doppler+raycast --out results/x
+python3 tools/vio_bench.py --seeds 0 --duration 20 --out results/vio_short
+MUJOCO_GL=egl python3 tools/vio_mujoco.py --seq data/slab --out results/slab/msckf
 ```
+
+![MuJoCo G1 on the dynamic building floor](figures/mujoco_dynamic.gif)
+
 ## Future Work
 Potential extensions include:
-- Visual feature tracking / visual odometry
-- Visual-inertial constraints
-- Tightly coupled LiDAR-visual-kinematic state estimation
-- Camera-LiDAR calibration and synchronization
+- Visual feature tracking / visual odometry (MSCKF in `tools/msckf.py`; MuJoCo head-camera run in `tools/vio_mujoco.py`; OpenVINS comparison still open)
+- Visual-inertial constraints (MSCKF + leg velocity stays near 0.02–0.05 m ATE on the synthetic walk and on a 22 s MuJoCo slab run)
+- Tightly coupled LiDAR-visual-kinematic state estimation (porting plan for `FMCWLIO` in `docs/msckf_design.md`; not implemented)
+- Camera-LiDAR calibration and synchronization (`tools/vio_timecalib.py` recovers a 0 ms offset on a synchronised sequence; 10 ms of unmodelled delay still costs ~0.45 m ATE because the image is fused at the wrong pose)
 - Validation on real G1 / FMCW LiDAR recordings (everything here is simulated)
-- More seeds, with confidence intervals (`tools/stats.py`)
+- More seeds (`tools/aggregate.py` now reports 95 % bootstrap CIs via `tools/stats.py`)
+- Optional leg-update modes (`leg/huber=true`, `leg/adaptive_gate=true`) ran on 22 s `slab` and `roof_boards` sequences with ATE within 1 mm of the default gate; longer multi-seed runs are still open
+- Barometer / GNSS-RTK / UWB absolute constraints for the feature-poor roof scene
 
 
 ## Licenses

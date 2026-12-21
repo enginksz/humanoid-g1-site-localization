@@ -1,6 +1,15 @@
 --- a/src/system/fmcw_lio.cpp
 +++ b/src/fmcw_lio_leg.cpp
-@@ -169,6 +169,11 @@
+@@ -53,6 +53,8 @@
+  *           }
+  ******************************************************************************/
+ 
++#include <algorithm>
++#include <cmath>
+ #include "system/fmcw_lio.hpp"
+ 
+ // fmcw_lio
+@@ -169,6 +171,11 @@
          return;
      }
  
@@ -12,7 +21,7 @@
      // estimate velocity in LiDAR frame
      bool is_vel_update_first_scan_lio = !(config_ptr_->init_mapping && is_first_scan_lio_);
      if (config_ptr_->use_doppler &&
-@@ -190,6 +195,9 @@
+@@ -190,6 +197,9 @@
              (std::abs(velocimeter_ptr_->getTime() - (state_system_ptr_->getTime() - meas_ptr->scan_beg_time)) <= vel_update_time_diff_thresh_)) {
              Eigen::Vector3d v_wl_l_est = velocimeter_ptr_->getVelocityEstimated();
              Eigen::Matrix3d R_v_est = velocimeter_ptr_->getCovariance();
@@ -22,7 +31,7 @@
  
              filter_ptr_->updateByVelocity(state_system_ptr_,
                                            v_wl_l_est, R_v_est);
-@@ -212,6 +220,11 @@
+@@ -212,6 +222,11 @@
          }
      }
  
@@ -34,7 +43,7 @@
      // initialize map
      if (map_ptr_->isNeedInitializeMap()) {
          map_ptr_->initializeMap(state_system_ptr_,
-@@ -243,6 +256,71 @@
+@@ -243,6 +258,82 @@
      time_processing_ = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count()) * 1.0e-3;
  }
  
@@ -93,9 +102,20 @@
 +        m2 = d.dot(S.ldlt().solve(d));
 +        gate_src = 2;
 +    }
-+    const bool accept = m2 < leg_params_.chi2_gate;
++    double gate = leg_params_.chi2_gate;
++    if (leg_params_.adaptive_gate) {
++        // dof = 3: E[chi2] = 3. Gait-induced noise raises the typical m2, slips appear as spikes.
++        gate *= std::clamp(leg_m2_ema_ / 3.0, 1.0, leg_params_.adapt_max);
++    }
++    const bool accept = m2 < gate;
 +    if (accept) {
-+        filter_ptr_->updateByVelocity(state_system_ptr_, v_l_leg, R_leg);
++        Eigen::Matrix3d R_upd = R_leg;
++        const double d = std::sqrt(m2);
++        if (leg_params_.huber && d > leg_params_.huber_k) {
++            R_upd *= d / leg_params_.huber_k;
++        }
++        filter_ptr_->updateByVelocity(state_system_ptr_, v_l_leg, R_upd);
++        leg_m2_ema_ += leg_params_.adapt_rate * (m2 - leg_m2_ema_);
 +    }
 +    if (leg_log_) {
 +        *leg_log_ << t_end << "," << n << "," << m2 << "," << v_b.x() << "," << v_b.y() << "," << v_b.z()
