@@ -106,8 +106,8 @@ python3 -m sim.closed_loop --scene outdoor --est 4d_leg --nav mppi --nav-dyn dop
 ```
 ## Future Work
 Potential extensions include:
-- Visual feature tracking / visual odometry
-- Visual-inertial constraints
+- Visual feature tracking / visual odometry (first step done on synthetic tracks: MSCKF in `tools/msckf.py`, see `docs/msckf_design.md` and `docs/msckf_report.md`; OpenVINS comparison still open)
+- Visual-inertial constraints (MSCKF + leg velocity reaches ~0.05 m ATE in all three synthetic scenarios, `docs/msckf_report.md`)
 - Tightly coupled LiDAR-visual-kinematic state estimation
 - Camera-LiDAR calibration and synchronization
 - Validation on real G1 / FMCW LiDAR recordings (everything here is simulated)
