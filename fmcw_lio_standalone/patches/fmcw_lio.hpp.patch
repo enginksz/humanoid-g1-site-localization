@@ -1,6 +1,6 @@
 --- a/include/system/fmcw_lio.hpp
 +++ b/include/system/fmcw_lio.hpp
-@@ -65,6 +65,22 @@
+@@ -65,6 +65,27 @@
  // fmcw_lio
  namespace fmcw_lio {
  
@@ -18,12 +18,17 @@
 +    double chi2_gate{11.34};      // 99% for 3 dof
 +    bool gate_with_doppler{true}; // compare against Doppler ego-velocity (slip check)
 +    double sigma_floor{0.02};     // m/s, accounts for correlated stance error
++    bool huber{false};            // inflate R by d/k for k < d < gate instead of a hard accept
++    double huber_k{2.0};          // Mahalanobis distance where inflation starts
++    bool adaptive_gate{false};    // scale the gate by the running mean of accepted chi2 (>= 1x)
++    double adapt_rate{0.05};      // EMA rate of the accepted chi2
++    double adapt_max{3.0};        // max gate scale
 +};
 +
  // FMCWLIO
  class FMCWLIO {
  public:
-@@ -83,6 +99,18 @@
+@@ -83,6 +104,18 @@
      // save map
      void dumpMap() { bithub_ptr_->dumpMap(); }
  
@@ -42,7 +47,7 @@
      // get system state
      [[nodiscard]] std::shared_ptr<StateBase> getState() const noexcept { return state_system_ptr_; }
  
-@@ -214,6 +242,14 @@
+@@ -214,6 +247,15 @@
  
      // correspondence number threshold for mapping when using 4D Doppler LiDAR
      const std::size_t correspond_num_thresh_mapping_4d_;
@@ -53,6 +58,7 @@
 +    std::vector<LegVel> legs_;
 +    LegParams leg_params_;
 +    std::size_t leg_cursor_{0};
++    double leg_m2_ema_{3.0};
 +    std::ofstream* leg_log_{nullptr};
  };
  

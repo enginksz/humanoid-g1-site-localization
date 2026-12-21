@@ -111,7 +111,9 @@ Potential extensions include:
 - Tightly coupled LiDAR-visual-kinematic state estimation
 - Camera-LiDAR calibration and synchronization
 - Validation on real G1 / FMCW LiDAR recordings (everything here is simulated)
-- More seeds, with confidence intervals (`tools/stats.py`)
+- More seeds (`tools/aggregate.py` now reports 95 % bootstrap CIs via `tools/stats.py`)
+- Evaluate the new optional leg-update modes (`leg/huber=true`, `leg/adaptive_gate=true`; off by default, not yet benchmarked)
+- Barometer / GNSS-RTK / UWB absolute constraints for the feature-poor roof scene
 
 
 ## Licenses

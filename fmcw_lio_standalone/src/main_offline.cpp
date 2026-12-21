@@ -58,6 +58,11 @@ int main(int argc, char** argv) {
     nh.param<double>("leg/chi2_gate", leg_params.chi2_gate, 11.34);
     nh.param<bool>("leg/gate_with_doppler", leg_params.gate_with_doppler, true);
     nh.param<double>("leg/sigma_floor", leg_params.sigma_floor, 0.02);
+    nh.param<bool>("leg/huber", leg_params.huber, false);
+    nh.param<double>("leg/huber_k", leg_params.huber_k, 2.0);
+    nh.param<bool>("leg/adaptive_gate", leg_params.adaptive_gate, false);
+    nh.param<double>("leg/adapt_rate", leg_params.adapt_rate, 0.05);
+    nh.param<double>("leg/adapt_max", leg_params.adapt_max, 3.0);
     std::ofstream leg_log;
     if (leg_params.enabled && seq_dir == "-") {
         sys->enableLeg(leg_params);
