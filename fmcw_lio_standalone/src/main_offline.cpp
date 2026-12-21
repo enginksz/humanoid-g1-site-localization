@@ -10,6 +10,7 @@
 //   'E'                                      end
 // and one text line per processed scan on stdout:
 //   P t x y z qx qy qz qw sigma_pos_max sigma_yaw_deg doppler_ok
+#include <cmath>
 #include <cstdio>
 #include <iostream>
 
@@ -63,6 +64,18 @@ int main(int argc, char** argv) {
     nh.param<bool>("leg/adaptive_gate", leg_params.adaptive_gate, false);
     nh.param<double>("leg/adapt_rate", leg_params.adapt_rate, 0.05);
     nh.param<double>("leg/adapt_max", leg_params.adapt_max, 3.0);
+    if (leg_params.huber && !(leg_params.huber_k > 0.0 && std::isfinite(leg_params.huber_k))) {
+        std::cerr << "leg/huber_k must be a positive finite Mahalanobis threshold\n";
+        return 1;
+    }
+    if (!(leg_params.adapt_rate >= 0.0 && leg_params.adapt_rate <= 1.0 && std::isfinite(leg_params.adapt_rate))) {
+        std::cerr << "leg/adapt_rate must be in [0, 1]\n";
+        return 1;
+    }
+    if (leg_params.adaptive_gate && !(leg_params.adapt_max >= 1.0 && std::isfinite(leg_params.adapt_max))) {
+        std::cerr << "leg/adapt_max must be >= 1 when the adaptive gate is on\n";
+        return 1;
+    }
     std::ofstream leg_log;
     if (leg_params.enabled && seq_dir == "-") {
         sys->enableLeg(leg_params);

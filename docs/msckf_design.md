@@ -74,3 +74,6 @@ untested filter code is worse than none. Plan:
    χ² test flags slip, since camera and legs are then in conflict.
 5. Validate first on `sim.record` sequences with the head camera of `sim/render_cam.py`, replacing
    `tools/vio_frontend.py` tracks with a real KLT front end (OpenCV `calcOpticalFlowPyrLK`).
+   This path is implemented in `tools/vio_mujoco.py`. On a 22 s `slab` recording the MuJoCo
+   extrinsics (`P_BC = (0.08, 0, 0.46) m`) must be passed into the filter; using the synthetic
+   lever arm `(0.07, 0, 0.12)` made the same run diverge.

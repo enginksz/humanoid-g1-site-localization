@@ -56,23 +56,43 @@ def one(args):
             r = M.run(d, cfg)
             est = Path(tmp) / f"{key}.txt"
             V.write_tum(est, r["t"], r["p"], r["R"])
-            ev = evaluate(str(est), str(gt))
+            ev = evaluate(str(est), str(_gt_matched(tmp, d, r["t"], key)))
             ev.update(runtime=r["runtime"], nees_p=r["nees_p"], nees_r=r["nees_r"], stats=r["stats"])
             res[key] = ev
         for key, (_, cfg) in FE_METHODS.items():
             r = M.run(d_fe, cfg)
             est = Path(tmp) / f"{key}.txt"
             V.write_tum(est, r["t"], r["p"], r["R"])
-            ev = evaluate(str(est), str(gt))
+            ev = evaluate(str(est), str(_gt_matched(tmp, d, r["t"], key)))
             ev.update(runtime=r["runtime"], nees_p=r["nees_p"], nees_r=r["nees_r"], stats=r["stats"])
             res[key] = ev
-        ext = Path(out) / "external"
-        if ext.is_dir():
-            for sub in sorted(p for p in ext.iterdir() if p.is_dir()):
-                f = sub / f"{scen}_s{seed}.txt"
-                if f.exists():
-                    res[f"ext:{sub.name}"] = evaluate(str(f), str(gt))
+        res.update(_eval_external(out, scen, seed, gt))
     return scen, seed, res
+
+
+def _gt_matched(tmp, data, t_query, tag):
+    path = Path(tmp) / f"{tag}_gt.txt"
+    ps, Rs = [], []
+    gt_t = data.get("gt_all_t", data["gt_t"])
+    gt_p = data.get("gt_all_p", data["gt_p"])
+    gt_R = data.get("gt_all_R", data["gt_R"])
+    for t in t_query:
+        p, R = M.interp_pose(t, gt_t, gt_p, gt_R)
+        ps.append(p); Rs.append(R)
+    V.write_tum(path, t_query, np.asarray(ps), np.asarray(Rs))
+    return path
+
+
+def _eval_external(out, scen, seed, gt):
+    found = {}
+    ext = Path(out) / "external"
+    if not ext.is_dir():
+        return found
+    for sub in sorted(p for p in ext.iterdir() if p.is_dir()):
+        f = sub / f"{scen}_s{seed}.txt"
+        if f.exists():
+            found[f"ext:{sub.name}"] = evaluate(str(f), str(gt))
+    return found
 
 
 def report(summ, out):
@@ -127,10 +147,26 @@ def main():
         with Pool(a.procs) as pool:
             for scen, seed, res in pool.imap_unordered(one, jobs):
                 summ.setdefault(scen, {})[str(seed)] = res
-                print(f"done {scen} seed {seed}: " + ", ".join(
-                    f"{k}={v['ate_rmse']:.3f}" for k, v in res.items() if not v.get("failed")), flush=True)
+                bits = []
+                for k, v in res.items():
+                    bits.append(f"{k}=FAIL" if v.get("failed") else f"{k}={v['ate_rmse']:.3f}")
+                print(f"done {scen} seed {seed}: " + ", ".join(bits), flush=True)
                 sj.write_text(json.dumps(summ, indent=1))
-    print(report(summ, out))
+        summ.setdefault("_meta", {})["duration"] = a.duration
+        sj.write_text(json.dumps(summ, indent=1))
+    if a.report_only:
+        duration = float(summ.get("_meta", {}).get("duration", a.duration))
+        with tempfile.TemporaryDirectory() as tmp:
+            for scen, seeds in list(summ.items()):
+                if str(scen).startswith("_"):
+                    continue
+                for seed, res in seeds.items():
+                    d = V.generate(scen, int(seed), duration)
+                    gt = Path(tmp) / f"{scen}_{seed}_gt.txt"
+                    V.write_tum(gt, d["gt_t"], d["gt_p"], d["gt_R"])
+                    res.update(_eval_external(out, scen, int(seed), gt))
+        sj.write_text(json.dumps(summ, indent=1))
+    print(report({k: v for k, v in summ.items() if not str(k).startswith("_")}, out))
 
 
 if __name__ == "__main__":

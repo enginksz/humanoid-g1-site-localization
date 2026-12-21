@@ -33,14 +33,21 @@ def job(args):
     d = V.generate("rich", seed, duration)
     out = {}
     with tempfile.TemporaryDirectory() as tmp:
-        gt = Path(tmp) / "gt.txt"
-        V.write_tum(gt, d["gt_t"], d["gt_p"], d["gt_R"])
         for name, kw in CASES:
             r = M.run(d, M.Config(use_leg=use_leg, **kw))
             f = Path(tmp) / "e.txt"
             V.write_tum(f, r["t"], r["p"], r["R"])
+            gt = Path(tmp) / "gt.txt"
+            ps, Rs = [], []
+            for t in r["t"]:
+                p, R = M.interp_pose(t, d["gt_all_t"], d["gt_all_p"], d["gt_all_R"])
+                ps.append(p); Rs.append(R)
+            V.write_tum(gt, r["t"], np.asarray(ps), np.asarray(Rs))
             ev = evaluate(str(f), str(gt))
-            out[name] = (ev["ate_rmse"], r["nees_p"])
+            if ev.get("failed"):
+                out[name] = (float("nan"), r["nees_p"], True)
+            else:
+                out[name] = (ev["ate_rmse"], r["nees_p"], False)
     return use_leg, out
 
 
@@ -58,10 +65,15 @@ def main():
         lines += [f"**{'MSCKF + leg' if leg else 'MSCKF'}**, rich scene, mean [95 % CI] over {len(a.seeds)} seeds\n",
                   "| error | ATE [m] | NEES |", "|---|---|---|"]
         for name, _ in CASES:
-            ate = [r[name][0] for l, r in res if l == leg]
-            ne = [r[name][1] for l, r in res if l == leg]
+            ate = [r[name][0] for l, r in res if l == leg and not r[name][2] and np.isfinite(r[name][0])]
+            ne = [r[name][1] for l, r in res if l == leg and np.isfinite(r[name][1])]
+            n_fail = sum(1 for l, r in res if l == leg and r[name][2])
+            if not ate:
+                lines.append(f"| {name} | failed ({n_fail}/{len(a.seeds)}) | – |")
+                continue
             m, lo, hi = bootstrap_ci(ate)
-            lines.append(f"| {name} | {m:.3f} [{lo:.3f}, {hi:.3f}] | {np.mean(ne):.1f} |")
+            extra = f"  ({n_fail} failed)" if n_fail else ""
+            lines.append(f"| {name} | {m:.3f} [{lo:.3f}, {hi:.3f}]{extra} | {np.mean(ne):.1f} |")
         lines.append("")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text("\n".join(lines))

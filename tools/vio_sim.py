@@ -147,6 +147,7 @@ def make_landmarks(rng, clutter):
 def generate(scenario="rich", seed=0, duration=60.0, gait=1.0, px_sigma=1.0, outlier_p=0.01, leg_sigma=0.03):
     sc = SCENARIOS[scenario]
     rng = np.random.default_rng(seed)
+    rng_leg = np.random.default_rng(seed + 9173)   # legs independent of feature/blackout draws
     tg, pg, Rg = make_trajectory(duration, gait)
     step = int(round(1000 / IMU_HZ))
     idx = np.arange(0, len(tg), step)
@@ -205,12 +206,15 @@ def generate(scenario="rich", seed=0, duration=60.0, gait=1.0, px_sigma=1.0, out
         meas[bad] += rng.choice([-1, 1], (bad.sum(), 2)) * rng.uniform(10, 30, (bad.sum(), 2))
         frames.append((t_imu[k], ids, meas))
         # leg velocity: body frame velocity of the head, noisy, with slip episodes
-        vb = Rwb.T @ ((pg[min(idx[k] + 10, len(pg) - 1)] - pg[idx[k] - 10]) / 0.02)
+        i_mid = int(idx[k])
+        i0, i1 = max(i_mid - 10, 0), min(i_mid + 10, len(pg) - 1)
+        dt_leg = max((i1 - i0) * 1e-3, 1e-6)          # trajectory grid is 1 kHz
+        vb = Rwb.T @ ((pg[i1] - pg[i0]) / dt_leg)
         if slip_left > 0:
             slip_left -= 1
-        elif rng.random() < 0.03:
-            slip_left, slip_bias = 10, np.append(rng.uniform(-0.4, 0.4, 2), 0.0)
-        legv.append(vb + rng.normal(0, leg_sigma, 3) + (slip_bias if slip_left > 0 else 0))
+        elif rng_leg.random() < 0.03:
+            slip_left, slip_bias = 10, np.append(rng_leg.uniform(-0.4, 0.4, 2), 0.0)
+        legv.append(vb + rng_leg.normal(0, leg_sigma, 3) + (slip_bias if slip_left > 0 else 0))
     return dict(t_imu=t_imu, gyro=gyro_m, acc=acc_m, cam_k=cam_k, frames=frames, legv=np.array(legv),
                 gt_t=t_imu[cam_k], gt_p=pg[idx[cam_k]], gt_R=Rg[idx[cam_k]], gt_v=None,
                 bg0=bg0, ba0=ba0, R_gt0=Rg[idx[cam_k[0]]], gt_all_t=t_imu, gt_all_p=pg[idx], gt_all_R=Rg[idx], landmarks=lm, scenario=scenario, seed=seed)

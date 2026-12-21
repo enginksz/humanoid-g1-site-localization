@@ -50,11 +50,14 @@ class Config:
 
 
 class MSCKF:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, cam=None, R_bc=None, P_bc=None):
         self.c = cfg
-        self.R_BC = R_BC @ ry(np.radians(cfg.ext_rot_err_deg))
-        self.P_BC = P_BC + np.array([cfg.ext_trans_err, 0, 0])
-        self.sig = cfg.px_sigma * cfg.noise_inflation / CAM["fx"]      # normalised-plane noise
+        self.cam = CAM if cam is None else dict(cam)
+        R0 = R_BC if R_bc is None else np.asarray(R_bc, float)
+        P0 = P_BC if P_bc is None else np.asarray(P_bc, float)
+        self.R_BC = R0 @ ry(np.radians(cfg.ext_rot_err_deg))
+        self.P_BC = P0 + np.array([cfg.ext_trans_err, 0, 0])
+        self.sig = cfg.px_sigma * cfg.noise_inflation / self.cam["fx"]      # normalised-plane noise
         self.tracks: dict[int, list] = {}      # tid -> [(clone_uid, uv_normalised)]
         self.clones: list[dict] = []
         self.uid = 0
@@ -62,7 +65,7 @@ class MSCKF:
 
     # ---------------------------------------------------------------- init
     def init_static(self, gyro, acc, R_gt0_yaw, p0):
-        u = acc.mean(0)
+        u = np.median(acc, axis=0)
         u /= np.linalg.norm(u)
         pitch, roll = np.arcsin(-u[0]), np.arctan2(u[1], u[2])
         self.R = rz(R_gt0_yaw) @ ry(pitch) @ rx(roll)
@@ -181,7 +184,7 @@ class MSCKF:
         depths = [(Rc.T @ (pf - pc))[2] for Rc, pc in poses]
         if min(depths) < 0.3 or max(depths) > 40:
             return None
-        rms_px = np.sqrt(np.mean(r ** 2)) * CAM["fx"]
+        rms_px = np.sqrt(np.mean(r ** 2)) * self.cam["fx"]
         if rms_px > self.c.outlier_resid_px:
             return None
         return pf
@@ -260,6 +263,7 @@ class MSCKF:
         self.P = IKH @ self.P @ IKH.T + K @ K.T * var
         self.P = 0.5 * (self.P + self.P.T)
         self._inject(dx)
+        self._reset_covariance(dx)
         self.stats["n_updates"] += 1
 
     def _inject(self, dx):
@@ -272,6 +276,22 @@ class MSCKF:
             s = 15 + 6 * i
             c["R"] = c["R"] @ so3_exp(dx[s:s + 3])
             c["p"] = c["p"] + dx[s + 3:s + 6]
+
+    def _reset_covariance(self, dx):
+        """Re-express local rotation errors after R <- R Exp(dtheta).
+
+        Right-multiplied attitude updates change the tangent coordinates of every
+        rotation block. Skipping this reset leaves gains, chi2 gates and NEES in
+        the pre-update frame (OpenVINS / Mourikis MSCKF both apply it).
+        """
+        n = self.P.shape[0]
+        G = np.eye(n)
+        G[0:3, 0:3] = np.eye(3) - skew(dx[0:3])
+        for i in range(len(self.clones)):
+            s = 15 + 6 * i
+            G[s:s + 3, s:s + 3] = np.eye(3) - skew(dx[s:s + 3])
+        self.P = G @ self.P @ G.T
+        self.P = 0.5 * (self.P + self.P.T)
 
     # ---------------------------------------------------------------- leg velocity
     def update_leg(self, v_b):
@@ -293,7 +313,8 @@ class MSCKF:
     def process_frame(self, t, ids, uv_px):
         self.augment(t)
         cur = self.clones[-1]["uid"]
-        z = np.stack([(uv_px[:, 0] - CAM["cx"]) / CAM["fx"], (uv_px[:, 1] - CAM["cy"]) / CAM["fy"]], 1) if len(ids) else []
+        z = np.stack([(uv_px[:, 0] - self.cam["cx"]) / self.cam["fx"],
+                      (uv_px[:, 1] - self.cam["cy"]) / self.cam["fy"]], 1) if len(ids) else []
         seen = set()
         for tid, zi in zip(ids, z):
             self.tracks.setdefault(int(tid), []).append((cur, zi))
@@ -315,38 +336,81 @@ class MSCKF:
             self._remove_clone(0)
 
 
+def interp_pose(t_query, t, p, R):
+    """Linear pose interpolation on a timestamped trajectory. Returns (p, R) at t_query."""
+    t = np.asarray(t, float)
+    t_query = float(np.clip(t_query, t[0], t[-1]))
+    k = int(np.clip(np.searchsorted(t, t_query), 1, len(t) - 1))
+    t0, t1 = t[k - 1], t[k]
+    a = 0.0 if t1 <= t0 else float(np.clip((t_query - t0) / (t1 - t0), 0.0, 1.0))
+    pi = (1.0 - a) * p[k - 1] + a * p[k]
+    Ri = R[k - 1] @ so3_exp(a * so3_log(R[k - 1].T @ R[k]))
+    return pi, Ri
+
+
 def run(data, cfg: Config, verbose=False):
-    """Run the filter over a vio_sim dataset. Returns dict with TUM-ready arrays and diagnostics."""
+    """Run the filter over a vio_sim (or MuJoCo) dataset.
+
+    Camera timestamps that are late by `cfg.time_offset` are processed at
+    t_cam + offset. Leg updates stay on the original camera/leg clock so a
+    calibration study isolates the camera delay. Outputs are stamped at the
+    actual filter time and compared with ground truth interpolated to that time.
+    """
     t_imu, gyro, acc = data["t_imu"], data["gyro"], data["acc"]
-    k0 = int(T_INIT * IMU_HZ)
-    dt = 1.0 / IMU_HZ
-    f = MSCKF(cfg)
+    t_init = float(data.get("t_init", T_INIT))
+    k0 = int(np.searchsorted(t_imu, t_init - 1e-12))
+    k0 = max(k0, 1)
+    f = MSCKF(cfg, cam=data.get("cam"), R_bc=data.get("R_BC"), P_bc=data.get("P_BC"))
     yaw0 = np.arctan2(data["R_gt0"][1, 0], data["R_gt0"][0, 0])
     f.init_static(gyro[:k0], acc[:k0], yaw0, data["gt_p"][0])
-    cam_k = list(data["cam_k"])
+    cam_k = np.asarray(data["cam_k"], int)
     frames = data["frames"]
+    gt_t = data.get("gt_all_t", data["gt_t"])
+    gt_p = data.get("gt_all_p", data["gt_p"])
+    gt_R = data.get("gt_all_R", data["gt_R"])
     out_t, out_p, out_R, nees_p, nees_r = [], [], [], [], []
     t0 = time.time()
-    ci = 0
+    events = []
+    last_imu_t = float(t_imu[min(len(gyro), len(t_imu) - 1)])
+    for ci, ck in enumerate(cam_k):
+        t_cam = float(t_imu[min(int(ck), len(t_imu) - 1)])
+        events.append((t_cam, 1, "leg", ci))
+        t_proc = min(t_cam + float(cfg.time_offset), last_imu_t)
+        events.append((t_proc, 0, "cam", ci))
+    events.sort()
     k = k0
-    while ci < len(cam_k):
-        while k < min(cam_k[ci] + int(round(cfg.time_offset * IMU_HZ)), len(gyro)):
-            f.propagate(gyro[k], acc[k], dt)
+    n_cam_done = 0
+    for t_ev, _, kind, ci in events:
+        # first sample strictly after t_ev; pose is then at that IMU time (matches the old index loop)
+        target = int(np.searchsorted(t_imu, t_ev - 1e-9, side="right"))
+        while k < min(target, len(gyro)):
+            dt = float(t_imu[k + 1] - t_imu[k]) if k + 1 < len(t_imu) else float(t_imu[k] - t_imu[k - 1])
+            f.propagate(gyro[k], acc[k], max(dt, 1e-6))
             k += 1
+        t_now = float(t_imu[min(k, len(t_imu) - 1)])
+        same_time = abs(float(cfg.time_offset)) < 1e-12
+        if kind == "leg":
+            # With a camera delay the leg sample stays on the original clock.
+            # With zero delay the original order is camera update, then leg.
+            if cfg.use_leg and not same_time:
+                f.update_leg(data["legv"][ci])
+            continue
         _, ids, uv = frames[ci]
-        f.process_frame(t_imu[k], ids, uv)
-        if cfg.use_leg:
+        f.process_frame(t_now, ids, uv)
+        if cfg.use_leg and same_time:
             f.update_leg(data["legv"][ci])
-        out_t.append(t_imu[cam_k[ci]]); out_p.append(f.p.copy()); out_R.append(f.R.copy())
-        ep = f.p - data["gt_p"][ci]
-        er = so3_log(f.R.T @ data["gt_R"][ci])
+        pg, Rg = interp_pose(t_now, gt_t, gt_p, gt_R)
+        out_t.append(t_now); out_p.append(f.p.copy()); out_R.append(f.R.copy())
+        ep = f.p - pg
+        er = so3_log(f.R.T @ Rg)
         try:
             nees_p.append(ep @ np.linalg.solve(f.P[12:15, 12:15], ep))
             nees_r.append(er @ np.linalg.solve(f.P[0:3, 0:3], er))
         except np.linalg.LinAlgError:
             pass
-        ci += 1
-        if verbose and ci % 100 == 0:
-            print(f"  frame {ci}/{len(cam_k)}  err={np.linalg.norm(ep):.3f} m", flush=True)
+        n_cam_done += 1
+        if verbose and n_cam_done % 100 == 0:
+            print(f"  frame {n_cam_done}/{len(cam_k)}  err={np.linalg.norm(ep):.3f} m", flush=True)
     return dict(t=np.array(out_t), p=np.array(out_p), R=np.array(out_R), runtime=time.time() - t0,
-                nees_p=float(np.mean(nees_p)), nees_r=float(np.mean(nees_r)), stats=f.stats)
+                nees_p=float(np.mean(nees_p) if nees_p else np.nan),
+                nees_r=float(np.mean(nees_r) if nees_r else np.nan), stats=f.stats)

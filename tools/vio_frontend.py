@@ -78,8 +78,11 @@ def detect(img, existing, n_max, cell=40, min_dist=12):
                 if blk.flat[j] < 0.15 * thr:
                     break
                 by, bx = divmod(j, blk.shape[1])
-                out.append((cx + bx, cy + by))
+                x, y = cx + bx, cy + by
+                out.append((x, y))
                 blk[max(0, by - min_dist):by + min_dist, max(0, bx - min_dist):bx + min_dist] = 0
+                # keep neighbouring cells from picking a corner one pixel across the boundary
+                mask[max(0, y - min_dist):y + min_dist, max(0, x - min_dist):x + min_dist] = True
     return out
 
 

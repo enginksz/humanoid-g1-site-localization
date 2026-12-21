@@ -110,5 +110,24 @@ v·d = 3 mm); I could not explain it in the time available, so a defect in the o
 the time-offset row as a flag for further investigation rather than a measured sensitivity; the rotation/translation rows are straightforward.
 Online calibration (OpenVINS-style) is not implemented.
 
-**Not done:** porting the MSCKF update into `FMCWLIO` (no C++ toolchain/PCL/Eigen here; plan in `msckf_design.md`),
-OpenVINS (to be run at home), real G1 / FMCW recordings.
+**Not done:** porting the MSCKF update into `FMCWLIO` (plan in `msckf_design.md`),
+OpenVINS, real G1 / FMCW recordings.
+
+## Local verification after the review fixes
+
+The items below were re-run on this machine after the covariance reset, timestamp, leg-RNG and
+front-end mask fixes. They are shorter than the original 60 s / 5 seed tables, so they check
+correctness rather than replace those tables.
+
+- Unit tests: `pytest -q tests` → 7 passed.
+- 20 s synthetic seed 0, ATE [m]: rich MSCKF+leg 0.015, sparse MSCKF+leg 0.023, image-front-end+leg 0.019 / 0.024.
+- 40 s blackout seed 0 (the 25–35 s camera outage is inside this duration): MSCKF 0.186, MSCKF+leg 0.024,
+  image front end 0.254, image front end+leg 0.030. Vision alone still fails the outage; the leg channel keeps it bounded.
+- Time offset: after stamping the estimate at the filter time, 10 ms still raises 12 s ATE from 0.025 m to 0.45 m.
+  The error is the image being fused at the wrong pose, not a v·Δt labelling shift. `tools/vio_timecalib.py`
+  recovers **0.0 ms** on a synchronised sequence.
+- MuJoCo `slab`, 22 s, head camera + OpenCV KLT (`tools/vio_mujoco.py`): MSCKF ATE 0.142 m, MSCKF+leg 0.051 m.
+  FMCW-LIO + legs on the same sequence: 0.013 m.
+- Optional leg gates, 22 s, ATE [m]: `slab` default/Huber/adaptive = 0.013 / 0.013 / 0.013;
+  `roof_boards` default/Huber/adaptive/both = 0.017 / 0.016 / 0.017 / 0.016.
+- Closed loop `slab` 20 s, `4d_leg`: no fall, max pose error 0.092 m.
