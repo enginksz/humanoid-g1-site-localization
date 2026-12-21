@@ -213,7 +213,7 @@ def generate(scenario="rich", seed=0, duration=60.0, gait=1.0, px_sigma=1.0, out
         legv.append(vb + rng.normal(0, leg_sigma, 3) + (slip_bias if slip_left > 0 else 0))
     return dict(t_imu=t_imu, gyro=gyro_m, acc=acc_m, cam_k=cam_k, frames=frames, legv=np.array(legv),
                 gt_t=t_imu[cam_k], gt_p=pg[idx[cam_k]], gt_R=Rg[idx[cam_k]], gt_v=None,
-                bg0=bg0, ba0=ba0, R_gt0=Rg[idx[cam_k[0]]], gt_all_t=t_imu, gt_all_p=pg[idx], gt_all_R=Rg[idx], scenario=scenario, seed=seed)
+                bg0=bg0, ba0=ba0, R_gt0=Rg[idx[cam_k[0]]], gt_all_t=t_imu, gt_all_p=pg[idx], gt_all_R=Rg[idx], landmarks=lm, scenario=scenario, seed=seed)
 
 
 def write_tum(path, t, p, R):

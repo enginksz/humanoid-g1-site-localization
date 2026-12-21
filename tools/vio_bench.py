@@ -20,6 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import msckf as M  # noqa: E402
+import vio_frontend as FE  # noqa: E402
 import vio_sim as V  # noqa: E402
 from stats import bootstrap_ci  # noqa: E402
 from tools.evaluate import evaluate  # noqa: E402
@@ -30,6 +31,13 @@ METHODS = {
     "msckf": ("MSCKF (no FEJ)", M.Config(fej=False)),
     "msckf_fej": ("MSCKF + FEJ", M.Config(fej=True)),
     "msckf_fej_leg": ("MSCKF + FEJ + leg velocity", M.Config(fej=True, use_leg=True)),
+    "msckf_leg": ("MSCKF + leg velocity (no FEJ)", M.Config(fej=False, use_leg=True)),
+}
+
+
+FE_METHODS = {
+    "fe_msckf": ("MSCKF, image front end", M.Config(fej=False)),
+    "fe_msckf_leg": ("MSCKF + leg, image front end", M.Config(fej=False, use_leg=True)),
 }
 
 
@@ -37,11 +45,22 @@ def one(args):
     scen, seed, duration, out = args
     d = V.generate(scen, seed, duration)
     res = {}
+    d_fe = None
+    if FE_METHODS:
+        d_fe = dict(d)
+        d_fe["frames"] = FE.track_sequence(d, seed=seed, density=0.12 if scen == "sparse" else 1.0)
     with tempfile.TemporaryDirectory() as tmp:
         gt = Path(tmp) / "gt.txt"
         V.write_tum(gt, d["gt_t"], d["gt_p"], d["gt_R"])
         for key, (_, cfg) in METHODS.items():
             r = M.run(d, cfg)
+            est = Path(tmp) / f"{key}.txt"
+            V.write_tum(est, r["t"], r["p"], r["R"])
+            ev = evaluate(str(est), str(gt))
+            ev.update(runtime=r["runtime"], nees_p=r["nees_p"], nees_r=r["nees_r"], stats=r["stats"])
+            res[key] = ev
+        for key, (_, cfg) in FE_METHODS.items():
+            r = M.run(d_fe, cfg)
             est = Path(tmp) / f"{key}.txt"
             V.write_tum(est, r["t"], r["p"], r["R"])
             ev = evaluate(str(est), str(gt))
@@ -58,8 +77,8 @@ def one(args):
 
 def report(summ, out):
     scens = list(summ)
-    keys = list(METHODS) + sorted({k for s in summ.values() for r in s.values() for k in r if k.startswith("ext:")})
-    names = {k: v[0] for k, v in METHODS.items()} | {k: f"{k[4:]} (external)" for k in keys if k.startswith("ext:")}
+    keys = list(METHODS) + [k for k in FE_METHODS if any(k in r for sc in summ.values() for r in sc.values())] + sorted({k for s in summ.values() for r in s.values() for k in r if k.startswith("ext:")})
+    names = {k: v[0] for k, v in (METHODS | FE_METHODS).items()} | {k: f"{k[4:]} (external)" for k in keys if k.startswith("ext:")}
 
     def cell(scen, key, fn, fmt="{:.3f}"):
         vals = [fn(r[key]) for r in summ[scen].values() if key in r and not r[key].get("failed")]

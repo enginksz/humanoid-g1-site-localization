@@ -1,4 +1,4 @@
-# MSCKF vs. IMU/leg baselines, and the OpenVINS comparison (status)
+# MSCKF vs. IMU/leg baselines, image front end, calibration sensitivity, OpenVINS (status)
 
 Reproduce: `python3 tools/vio_bench.py --seeds 0 1 2 3 4 --out results/vio` (about 15 min on 2 cores with
 `OMP_NUM_THREADS=1`; set it, otherwise BLAS threads oversubscribe the cores and it is ~3× slower).
@@ -61,3 +61,54 @@ system packages and cloning it was not permitted). **No OpenVINS numbers exist i
 "openvins (external)" row for TUM files placed in `results/vio/external/openvins/<scenario>_s<seed>.txt`. The
 harness is untested and OpenVINS' simulator generates its own measurements, so the comparison will be
 trajectory-matched, not measurement-matched. The blackout scenario and the leg update cannot be reproduced in it.
+
+## Update: FEJ in IMU propagation, real image front end, calibration sensitivity
+
+All numbers below: 5 seeds (sensitivity: 3 seeds × 40 s), mean [95 % bootstrap CI]; full tables from
+`tools/vio_bench.py` (`docs/results/vio_table.md`) and `tools/vio_sensitivity.py`.
+
+**FEJ extended to IMU propagation: no effect, so FEJ stays off by default.** The propagation Jacobian now uses the
+pre-update rotation (`Config.fej`); results were identical to the clone-only FEJ (blackout seed 2/3: NEES 50 / 150
+against 2.8 / 4.8 without FEJ). A variant that also triangulated and evaluated residuals at the first-estimate poses
+diverged (ATE > 200 m) and was removed: residuals must use current estimates. The cause of the post-blackout
+inconsistency is therefore still unknown (not the propagation Jacobian). `MSCKF + leg velocity (no FEJ)` is the
+best or tied configuration: ATE 0.042 / 0.049 / 0.044 m (rich / sparse / blackout).
+
+**Real image front end** (`tools/vio_frontend.py`, numpy only): landmarks are rendered into 640×480 images
+(Gaussian blobs with per-landmark texture, background and pixel noise), features are detected (Shi-Tomasi, grid) and tracked
+from pixels only with pyramidal Lucas-Kanade and a forward-backward check; no ground-truth ids. This replaces the
+assumed tracker model (`sparse` keeps 12 % of landmarks). It is still synthetic imagery: no lighting change, blur, rolling shutter or
+repeated texture, and blobs are easier than real corners.
+
+| ATE [m] | rich | sparse | blackout |
+|---|---|---|---|
+| MSCKF, synthetic tracks | 0.059 [0.039, 0.082] | 0.212 [0.162, 0.260] | 0.164 [0.124, 0.203] |
+| MSCKF, image front end | 0.051 [0.040, 0.062] | 0.156 [0.090, 0.259] | 0.267 [0.184, 0.349] |
+| MSCKF + leg, synthetic tracks | 0.042 [0.033, 0.051] | 0.049 [0.038, 0.061] | 0.044 [0.035, 0.053] |
+| MSCKF + leg, image front end | 0.045 [0.039, 0.050] | 0.040 [0.034, 0.046] | 0.041 [0.032, 0.051] |
+
+The conclusions of the first section hold with a real tracker: fusion with leg velocity is stable (0.04–0.045 m) in all
+scenes, vision alone is not (blackout 0.27 m). The front end has no gross outliers and sub-pixel accuracy, so NEES is
+below 3 for vision-only on `rich` (0.9): the 1 px noise assumption is conservative there. Front-end runtime in this python code is
+about 2 min per 60 s sequence.
+
+**Camera-IMU calibration sensitivity** (rich scene; `tools/vio_sensitivity.py`; ATE [m]):
+
+| error | MSCKF | MSCKF + leg |
+|---|---|---|
+| none | 0.031 | 0.040 |
+| rotation 1° / 2° | 0.108 / 0.233 | 0.055 / 0.092 |
+| translation 2 cm / 5 cm | 0.097 / 0.209 | 0.060 / 0.101 |
+| camera time offset 10 ms | 2.49 | 0.65 |
+| camera time offset 30 ms | 102 (diverged) | 13 (diverged on some seeds) |
+
+Take-aways: 1° / 2 cm of extrinsic error already doubles to triples the error and makes the filter strongly
+over-confident (NEES 10–70); the leg channel halves the damage. A few ms of time offset is catastrophic for the
+vision-only filter. **Caveat:** the size of the 5–10 ms effect (e.g. +0.6 m after 15 s at 5 ms, estimated speed 8 %
+too high) is larger than a first-order argument predicts (a pure delay should only shift the trajectory by about
+v·d = 3 mm); I could not explain it in the time available, so a defect in the offset handling in `msckf.run` cannot be excluded. Treat
+the time-offset row as a flag for further investigation rather than a measured sensitivity; the rotation/translation rows are straightforward.
+Online calibration (OpenVINS-style) is not implemented.
+
+**Not done:** porting the MSCKF update into `FMCWLIO` (no C++ toolchain/PCL/Eigen here; plan in `msckf_design.md`),
+OpenVINS (to be run at home), real G1 / FMCW recordings.

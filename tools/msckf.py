@@ -34,7 +34,7 @@ def chi2_95(k):
 class Config:
     use_cam: bool = True
     use_leg: bool = False
-    fej: bool = True             # linearise clone Jacobians at the first estimate (observability consistency)
+    fej: bool = False            # linearise clone Jacobians at the first estimate (observability consistency)
     window: int = 11             # sliding window of pose clones
     px_sigma: float = 1.0        # measurement noise [px]; inflated by `noise_inflation`
     noise_inflation: float = 1.0
@@ -44,11 +44,16 @@ class Config:
     leg_sigma: float = 0.05      # [m/s]
     leg_gate: float = 11.34      # chi2 99 %, 3 dof
     outlier_resid_px: float = 4.0
+    ext_rot_err_deg: float = 0.0   # sensitivity study: wrong camera-IMU rotation (about y axis)
+    ext_trans_err: float = 0.0     # [m] wrong camera-IMU translation along x
+    time_offset: float = 0.0       # [s] camera timestamps late by this much
 
 
 class MSCKF:
     def __init__(self, cfg: Config):
         self.c = cfg
+        self.R_BC = R_BC @ ry(np.radians(cfg.ext_rot_err_deg))
+        self.P_BC = P_BC + np.array([cfg.ext_trans_err, 0, 0])
         self.sig = cfg.px_sigma * cfg.noise_inflation / CAM["fx"]      # normalised-plane noise
         self.tracks: dict[int, list] = {}      # tid -> [(clone_uid, uv_normalised)]
         self.clones: list[dict] = []
@@ -72,23 +77,26 @@ class MSCKF:
         P[9:12, 9:12] = np.eye(3) * 0.1 ** 2
         P[12:15, 12:15] = np.eye(3) * 1e-6
         self.P = P
+        self.Rfej = self.R.copy()
 
     # ---------------------------------------------------------------- propagation
     def propagate(self, w_m, a_m, dt):
         w = w_m - self.bg
         a = a_m - self.ba
         R = self.R
+        # FEJ: the Jacobian uses the pre-update propagated rotation, not the one corrected by updates
+        Rj = self.Rfej if self.c.fej else R
         F = np.zeros((15, 15))
         F[0:3, 0:3] = -skew(w)
         F[0:3, 3:6] = -np.eye(3)
-        F[6:9, 0:3] = -R @ skew(a)
-        F[6:9, 9:12] = -R
+        F[6:9, 0:3] = -Rj @ skew(a)
+        F[6:9, 9:12] = -Rj
         F[12:15, 6:9] = np.eye(3)
         Phi = np.eye(15) + F * dt + 0.5 * (F @ F) * dt * dt
         G = np.zeros((15, 12))
         G[0:3, 0:3] = -np.eye(3)
         G[3:6, 3:6] = np.eye(3)
-        G[6:9, 6:9] = -R
+        G[6:9, 6:9] = -Rj
         G[9:12, 9:12] = np.eye(3)
         qc = np.diag([IMU_NOISE["gyro"] ** 2] * 3 + [IMU_NOISE["gyro_rw"] ** 2] * 3 +
                      [IMU_NOISE["acc"] ** 2] * 3 + [IMU_NOISE["acc_rw"] ** 2] * 3)
@@ -98,6 +106,7 @@ class MSCKF:
         self.p = self.p + self.v * dt + 0.5 * acc_w * dt * dt
         self.v = self.v + acc_w * dt
         self.R = R @ so3_exp(w * dt)
+        self.Rfej = self.R.copy()
         P = self.P
         P[:15, :15] = Phi @ P[:15, :15] @ Phi.T + Q
         if P.shape[0] > 15:
@@ -134,7 +143,7 @@ class MSCKF:
     # ---------------------------------------------------------------- camera
     def _cam_pose(self, cl, fej=False):
         R, p = (cl["Rf"], cl["pf"]) if fej else (cl["R"], cl["p"])
-        return R @ R_BC, p + R @ P_BC
+        return R @ self.R_BC, p + R @ self.P_BC
 
     def _triangulate(self, obs):
         idx = {c["uid"]: i for i, c in enumerate(self.clones)}
@@ -205,8 +214,8 @@ class MSCKF:
             r[2 * j:2 * j + 2] = z - q[:2] / q[2]
             Rl, pl = (cl["Rf"], cl["pf"]) if self.c.fej else (cl["R"], cl["p"])
             pB = Rl.T @ (pf - pl)
-            qc = R_BC.T @ (pB - P_BC)
-            Jp = np.array([[1 / qc[2], 0, -qc[0] / qc[2] ** 2], [0, 1 / qc[2], -qc[1] / qc[2] ** 2]]) @ R_BC.T
+            qc = self.R_BC.T @ (pB - self.P_BC)
+            Jp = np.array([[1 / qc[2], 0, -qc[0] / qc[2] ** 2], [0, 1 / qc[2], -qc[1] / qc[2] ** 2]]) @ self.R_BC.T
             s = 15 + 6 * i
             Hx[2 * j:2 * j + 2, s:s + 3] = Jp @ skew(pB)
             Hx[2 * j:2 * j + 2, s + 3:s + 6] = -Jp @ Rl.T
@@ -321,14 +330,14 @@ def run(data, cfg: Config, verbose=False):
     ci = 0
     k = k0
     while ci < len(cam_k):
-        while k < cam_k[ci]:
+        while k < min(cam_k[ci] + int(round(cfg.time_offset * IMU_HZ)), len(gyro)):
             f.propagate(gyro[k], acc[k], dt)
             k += 1
         _, ids, uv = frames[ci]
         f.process_frame(t_imu[k], ids, uv)
         if cfg.use_leg:
             f.update_leg(data["legv"][ci])
-        out_t.append(t_imu[k]); out_p.append(f.p.copy()); out_R.append(f.R.copy())
+        out_t.append(t_imu[cam_k[ci]]); out_p.append(f.p.copy()); out_R.append(f.R.copy())
         ep = f.p - data["gt_p"][ci]
         er = so3_log(f.R.T @ data["gt_R"][ci])
         try:

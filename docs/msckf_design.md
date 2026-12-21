@@ -53,3 +53,24 @@ Gravity `g = (0,0,-9.81)`, camera extrinsics `(R_BC, p_BC)` known. Features are 
   update on the same iESKF state, sharing the leg gate.
 - Synthetic tracks (no image front end, no occlusion): KLT/descriptor failures are only modelled as 1 % gross
   outliers, 3 % per-frame drop-outs and finite track length.
+
+## Integration into FMCWLIO (design only, not implemented)
+
+Not implemented because the C++ side could not be built or tested where this was written (no PCL/Eigen/cmake), and
+untested filter code is worse than none. Plan:
+
+1. `FMCWLIO` uses an iterated ESKF with a fixed-size covariance. A sliding window needs a growing one. Keep the existing
+   filter untouched and hold the window in a side-car: clone poses `(R_i, p_i)` plus a joint covariance
+   `[P_xx  P_xc; P_cx  P_cc]` where `P_xx` is the filter's own covariance (read through `filter_ptr_->getCovariance()`).
+   Cloning at scan end copies the pose block of `P_xx` (`dtheta`, `dp` are the first and fourth 3-blocks of the
+   FMCW-LIO state; check `StateBase` ordering).
+2. After each LiDAR iteration the filter's correction `dx` must be mapped to the cross-covariance
+   (`P_xc <- (I - K H) P_xc`). Easiest: expose `K` and `H` of the last `updateByLidar`/`updateByVelocity` and apply them to
+   the side-car. This is the invasive part.
+3. The feature update (`tools/msckf.py: _update_features`) is filter-agnostic: triangulate, null-space project, gate,
+   and apply as one `updateByVelocity`-style update with a custom `H` that spans `[state | clones]`. Port it to
+   Eigen as `msckf_update.hpp` (~150 lines: triangulate with LM, `Eigen::JacobiSVD` for `N`, chi² gate).
+4. Share the Doppler slip gate: the camera update should be skipped (or R inflated) on frames where the leg/Doppler
+   χ² test flags slip, since camera and legs are then in conflict.
+5. Validate first on `sim.record` sequences with the head camera of `sim/render_cam.py`, replacing
+   `tools/vio_frontend.py` tracks with a real KLT front end (OpenCV `calcOpticalFlowPyrLK`).
