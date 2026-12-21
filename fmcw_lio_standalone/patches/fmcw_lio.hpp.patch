@@ -1,6 +1,11 @@
 --- a/include/system/fmcw_lio.hpp
 +++ b/include/system/fmcw_lio.hpp
-@@ -65,6 +65,27 @@
+@@ -61,10 +61,32 @@
+ #include "common/neon.hpp"
+ #include "initializer/initializer.hpp"
+ #include "velocimeter/velocimeter.hpp"
++#include "msckf/msckf_sidecar.hpp"
+ 
  // fmcw_lio
  namespace fmcw_lio {
  
@@ -28,7 +33,7 @@
  // FMCWLIO
  class FMCWLIO {
  public:
-@@ -83,6 +104,18 @@
+@@ -83,6 +105,24 @@
      // save map
      void dumpMap() { bithub_ptr_->dumpMap(); }
  
@@ -44,10 +49,16 @@
 +    // offline runner access (standalone port)
 +    [[nodiscard]] std::shared_ptr<BitHub> bithubForOffline() const noexcept { return bithub_ptr_; }
 +
++    // MSCKF side-car writes its IMU correction back into this filter
++    void applyErrorState(const Eigen::VectorXd& dx) { state_system_ptr_->addDelVec(dx); }
++    void setFilterCovariance(const Eigen::MatrixXd& P) { filter_ptr_->setCovariance(P); }
++    void setCameraSidecar(MsckfSidecar* cam) { camera_ = cam; }
++    [[nodiscard]] bool lastLegRejected() const noexcept { return last_leg_rejected_; }
++
      // get system state
      [[nodiscard]] std::shared_ptr<StateBase> getState() const noexcept { return state_system_ptr_; }
  
-@@ -214,6 +247,15 @@
+@@ -214,6 +254,17 @@
  
      // correspondence number threshold for mapping when using 4D Doppler LiDAR
      const std::size_t correspond_num_thresh_mapping_4d_;
@@ -60,6 +71,8 @@
 +    std::size_t leg_cursor_{0};
 +    double leg_m2_ema_{3.0};
 +    std::ofstream* leg_log_{nullptr};
++    bool last_leg_rejected_{false};
++    MsckfSidecar* camera_{nullptr};
  };
  
  } // namespace fmcw_lio

@@ -1,0 +1,57 @@
+--- a/src/updater_hook.cpp
++++ b/src/updater_hook.cpp
+@@ -54,6 +54,7 @@
+  ******************************************************************************/
+ 
+ #include "estimator/updater.hpp"
++#include "estimator/cov_hook.hpp"
+ 
+ // fmcw_lio
+ namespace fmcw_lio {
+@@ -110,12 +111,17 @@
+         // update state estimate
+         state_ptr->addDelVec(dx);
+         // update covariance
+-        P = (Eigen::MatrixXd::Identity(dim_state, dim_state) - (K * H)) * P;
++        const Eigen::MatrixXd IminusKH = Eigen::MatrixXd::Identity(dim_state, dim_state) - (K * H);
++        P = IminusKH * P;
+ 
+         // projection Jacobian for covariance of posterior state point
+         Eigen::MatrixXd L = Eigen::MatrixXd::Identity(dim_state, dim_state);
+         L.block(0, 0, 3, 3) = SO3::Jl(dx.segment(0, 3).eval()).transpose();
+         P = L * P * L.transpose();
++        if (covSink()) {
++            covSink()->onLeftMap(IminusKH);
++            covSink()->onLeftMap(L);
++        }
+     };
+ 
+     // update state and covariance
+@@ -145,6 +151,7 @@
+     std::size_t convergence_num = 0;
+ 
+     Eigen::MatrixXd P_prop = P;
++    if (covSink()) covSink()->onPlaneBegin();
+     const auto state_prop = state_ptr->cloneState();
+     const auto dim_state = static_cast<Eigen::Index>(state_ptr->getDim());
+ 
+@@ -391,15 +398,18 @@
+         // covariance update
+         if ((convergence_num > 1) ||
+             (i == config_ptr_->iteration_num)) {
+-            P_pre = (Eigen::MatrixXd::Identity(dim_state, dim_state) - KH) * P_pre;
++            const Eigen::MatrixXd IminusKH = Eigen::MatrixXd::Identity(dim_state, dim_state) - KH;
++            P_pre = IminusKH * P_pre;
+ 
+             // projection Jacobian for covariance reset
+             Eigen::MatrixXd L = Eigen::MatrixXd::Identity(dim_state, dim_state);
+             L.block(0, 0, 3, 3) = SO3::Jl(delta_x_post.segment(0, 3).eval()).transpose();
+ 
+             P = L * P_pre * L.transpose();
++            if (covSink()) covSink()->onPlaneIter(J, true, IminusKH, L);
+         } else {
+             P = P_pre;
++            if (covSink()) covSink()->onPlaneIter(J, false, Eigen::MatrixXd(), Eigen::MatrixXd());
+         }
+ 
+         // stop timer

@@ -1,0 +1,18 @@
+--- a/src/propagator_hook.cpp
++++ b/src/propagator_hook.cpp
+@@ -54,6 +54,7 @@
+  ******************************************************************************/
+ 
+ #include "estimator/propagator.hpp"
++#include "estimator/cov_hook.hpp"
+ 
+ // fmcw_lio
+ namespace fmcw_lio {
+@@ -294,6 +295,7 @@
+ 
+     // propagate covariance
+     P = ((F_x * P * F_x.transpose()) + (F_w * Q_ * F_w.transpose())).eval();
++    if (covSink()) covSink()->onPropagate(F_x);
+ }
+ 
+ Eigen::MatrixXd Propagator::buildStateMatrix(const std::shared_ptr<StateBase>& state_ptr,

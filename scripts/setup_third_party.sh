@@ -14,4 +14,8 @@ cp ../third_party/FMCW-LIO/include/bithub/bithub.hpp include/bithub/bithub.hpp
 patch -p1 include/bithub/bithub.hpp < patches/bithub.hpp.patch
 cp ../third_party/FMCW-LIO/include/system/fmcw_lio.hpp include/system/fmcw_lio.hpp
 patch -p1 include/system/fmcw_lio.hpp < patches/fmcw_lio.hpp.patch
+cp ../third_party/FMCW-LIO/src/estimator/propagator.cpp src/propagator_hook.cpp
+patch -p1 src/propagator_hook.cpp < patches/propagator_hook.patch
+cp ../third_party/FMCW-LIO/src/estimator/updater.cpp src/updater_hook.cpp
+patch -p1 src/updater_hook.cpp < patches/updater_hook.patch
 echo "third_party ready"

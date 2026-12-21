@@ -27,9 +27,13 @@ list(FILTER CORE_SRCS EXCLUDE REGEX ".*/bithub/bithub\\.cpp$")
 list(FILTER CORE_SRCS EXCLUDE REGEX ".*/free_init/.*")
 # system/fmcw_lio.cpp is replaced by src/fmcw_lio_leg.cpp (adds the leg update hook)
 list(FILTER CORE_SRCS EXCLUDE REGEX ".*/system/fmcw_lio\\.cpp$")
+# propagator / updater copies report covariance maps to the MSCKF side-car
+list(FILTER CORE_SRCS EXCLUDE REGEX ".*/estimator/propagator\\.cpp$")
+list(FILTER CORE_SRCS EXCLUDE REGEX ".*/estimator/updater\\.cpp$")
 file(GLOB FREE_INIT_SRCS ${UP}/src/initializer/free_init/*.cpp)
 
-add_executable(fmcw_lio_offline src/main_offline.cpp src/bithub_offline.cpp src/fmcw_lio_leg.cpp ${CORE_SRCS})
+add_executable(fmcw_lio_offline src/main_offline.cpp src/bithub_offline.cpp src/fmcw_lio_leg.cpp
+  src/propagator_hook.cpp src/updater_hook.cpp src/msckf_sidecar.cpp ${CORE_SRCS})
 target_compile_definitions(fmcw_lio_offline PRIVATE ROOT_DIR="${UP}")
 # order matters: our overrides (bithub, system) and the shim come before upstream
 target_include_directories(fmcw_lio_offline PRIVATE

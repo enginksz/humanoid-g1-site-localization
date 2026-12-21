@@ -109,21 +109,27 @@ MUJOCO_GL=egl python3 tools/vio_mujoco.py --seq data/slab --out results/slab/msc
 OMP_NUM_THREADS=1 python3 tools/openvins/run_compare.py --seeds 0 --duration 20 --out results/vio_openvins
 MUJOCO_GL=egl python3 tools/lvk_fuse.py --seq data/slab --lio results/slab/fmcw4d_leg/poses_tum.txt --out results/slab/lvk
 python3 tools/abs_fuse.py --seq data/roof_boards --lio results/roof_boards/fmcw4d_leg/poses_tum.txt --out results/roof_boards/abs_fuse
+MUJOCO_GL=egl python3 tools/run_lvk_tight.py --seq data/slab --out results/slab/lvk_tight
+OMP_NUM_THREADS=1 python3 tools/cam_extrinsic_calib.py --duration 12 --rot-deg 2 --trans 0.03
+python3 tools/eval_real_g1.py --clip /path/to/g1_clip --out results/real_g1
 ```
 
 ![MuJoCo G1 on the dynamic building floor](figures/mujoco_dynamic.gif)
 
 ## Follow-up measurements
 
-These are simulated. Real G1 / FMCW recordings were not on this machine.
+MuJoCo and synthetic numbers are simulated. The real clip below is a public Unitree G1 recording with pelvis IMU, joint states and a SuperOdom pose. It has no FMCW LiDAR.
 
 - **OpenVINS**, same synthetic trajectory, own simulator measurements, 20 s: ATE 0.235 m (seed 0) and 0.264 m (seed 1). Our MSCKF on the matched 20 s walk is 0.028 m rich / 0.263 m sparse; MSCKF+leg is 0.039 / 0.054 m. OpenVINS `num_pts` 20 vs 150 did not change the dumped poses in this build.
 - **MuJoCo head camera**, ATE [m]: `slab` 22 s MSCKF 0.125, MSCKF+leg 0.047; `roof_boards` 22 s MSCKF 0.096, MSCKF+leg 0.110 (sliding sheets); `slab` 40 s MSCKF 0.181, MSCKF+leg 0.097.
-- **Shared-state LiDAR–visual–leg fusion** (`tools/lvk_fuse.py`): FMCW-LIO pose updates on the MSCKF state. ATE [m]: `slab` 22 s 0.014, `roof_boards` 0.016–0.019, `slab` 40 s 0.023. The scan-to-map still runs inside FMCW-LIO.
+- **MSCKF side-car on the FMCW-LIO state** (`tools/run_lvk_tight.py`): camera tracks update the same iterated ESKF that runs the scan match. ATE [m]: `slab` 22 s 0.0130, `roof_boards` 0.0177, `slab` 40 s 0.0226. FMCW-LIO + legs on the same sequences: 0.0130, 0.0169, 0.0227.
+- **Pose-level fusion** (`tools/lvk_fuse.py`), ATE [m]: `slab` 22 s 0.014, `roof_boards` 0.016–0.019, `slab` 40 s 0.023.
 - **Camera delay**: injecting 10 ms is recovered as −10 ms; ATE falls from 0.453 m to 0.025 m. LiDAR-vs-GT clock search on the 22 s roof is flat within 1 mm from −10 to 0 ms.
+- **Camera extrinsic**, synthetic 12 s walk: injected 2° and 3 cm. End-error search recovers 2° and 4 cm; end error falls from 0.195 m to 0.029 m. The exact 3 cm correction ends at 0.044 m, the same as the zero-error run.
 - **Five seeds**, MSCKF+leg, raw RMSE [m]: rich 20 s 0.059 [0.033, 0.108], sparse 20 s 0.218 [0.036, 0.569] (seed 4 diverged), blackout 40 s 0.069 [0.041, 0.104].
-- **Huber / adaptive leg gate**, ATE [m]: 40 s `slab` default/Huber/adaptive = 0.0227 / 0.0224 / 0.0227; seed-1 22 s `slab` default/Huber = 0.0131 / 0.0132.
+- **Huber / adaptive leg gate**, ATE [m]: 40 s `slab` default/Huber/adaptive = 0.0227 / 0.0224 / 0.0227; seed-1 22 s `slab` default/Huber/adaptive = 0.0131 / 0.0132 / 0.0131.
 - **Baro / RTK / UWB on the roof** (`tools/abs_fuse.py`): the 22 s LIO is already 0.017 m, so the absolute updates stay disarmed and ATE stays 0.017 m. With 0.04 m/s injected LIO drift, ATE falls from 0.252 m to 0.040 m.
+- **Real G1 clip**, 220 s, 122 m, `tools/eval_real_g1.py`: leg velocity with the reference attitude has RMSE 0.013 m at 5 s, 0.045 m at 20 s, and ATE 0.917 m over the full clip. Unaided IMU end error is 8.4 m at 10 s. No public recording combines this robot with an FMCW LiDAR.
 
 
 ## Licenses

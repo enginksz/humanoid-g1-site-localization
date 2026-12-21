@@ -140,3 +140,7 @@ correctness rather than replace those tables.
 - Five-seed MSCKF+leg raw RMSE: rich 0.059 [0.033, 0.108], sparse 0.218 [0.036, 0.569], blackout 0.069 [0.041, 0.104]. Sparse seed 4 diverged (max raw error 260 m).
 - 40 s slab leg gates: default/Huber/adaptive ATE 0.0227 / 0.0224 / 0.0227 m.
 - Roof baro/RTK/UWB: 22 s LIO stays 0.017 m with the updates disarmed; 0.04 m/s injected drift falls from 0.252 m to 0.040 m.
+- MSCKF side-car on the FMCW-LIO state, ATE [m]: `slab` 22 s 0.0130, `roof_boards` 0.0177, `slab` 40 s 0.0226. FMCW-LIO + legs: 0.0130, 0.0169, 0.0227.
+- Extrinsic search on a 12 s synthetic walk: injected 2° and 3 cm, recovered 2° and 4 cm, end error 0.195 → 0.029 m.
+- Seed-1 22 s `slab` adaptive leg gate: ATE 0.0131 m.
+- Real G1 clip (Open-IO test sequence, no FMCW LiDAR): leg+reference-attitude RMSE 0.013 m at 5 s and 0.045 m at 20 s; full-clip ATE 0.917 m. IMU end error 8.4 m at 10 s.

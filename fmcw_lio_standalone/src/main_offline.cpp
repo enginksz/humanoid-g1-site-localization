@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <iostream>
 
+#include "msckf/msckf_sidecar.hpp"
 #include "system/fmcw_lio.hpp"
 
 using fmcw_lio::RawPoint;
@@ -51,6 +52,17 @@ int main(int argc, char** argv) {
     auto sys = std::make_shared<fmcw_lio::FMCWLIO>(nh, config_ptr);
     auto& hub = *sys->bithubForOffline();
     hub.openOutput(out_dir);
+
+    fmcw_lio::MsckfSidecar camera;
+    std::string tracks_path;
+    nh.param<std::string>("camera/tracks", tracks_path, std::string());
+    if (!tracks_path.empty()) {
+        if (!camera.loadTracks(tracks_path)) {
+            std::cerr << "cannot read camera tracks " << tracks_path << "\n";
+            return 1;
+        }
+        sys->setCameraSidecar(&camera);
+    }
 
     // optional leg odometry fusion
     fmcw_lio::LegParams leg_params;
@@ -192,6 +204,11 @@ int main(int argc, char** argv) {
     if (config_ptr->dump_map) sys->dumpMap();
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall0).count();
     std::cout << "scans=" << n_scans << " initialized=" << sys->isInitialized()
-              << " wall_s=" << wall << " out=" << out_dir << std::endl;
+              << " wall_s=" << wall << " out=" << out_dir;
+    if (!tracks_path.empty()) {
+        std::cout << " camera_frames=" << camera.framesUsed()
+                  << " camera_features=" << camera.featuresUsed();
+    }
+    std::cout << std::endl;
     return 0;
 }

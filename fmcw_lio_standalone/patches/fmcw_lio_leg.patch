@@ -1,18 +1,22 @@
 --- a/src/system/fmcw_lio.cpp
 +++ b/src/fmcw_lio_leg.cpp
-@@ -53,6 +53,8 @@
+@@ -53,7 +53,10 @@
   *           }
   ******************************************************************************/
  
 +#include <algorithm>
 +#include <cmath>
  #include "system/fmcw_lio.hpp"
++#include "msckf/msckf_sidecar.hpp"
  
  // fmcw_lio
-@@ -169,6 +171,11 @@
+ namespace fmcw_lio {
+@@ -169,6 +172,13 @@
          return;
      }
  
++    last_leg_rejected_ = false;
++
 +    // [standalone port] Doppler result kept for the leg slip gate
 +    bool doppler_ok = false;
 +    Eigen::Vector3d v_dop_l = Eigen::Vector3d::Zero();
@@ -21,7 +25,7 @@
      // estimate velocity in LiDAR frame
      bool is_vel_update_first_scan_lio = !(config_ptr_->init_mapping && is_first_scan_lio_);
      if (config_ptr_->use_doppler &&
-@@ -190,6 +197,9 @@
+@@ -190,6 +200,9 @@
              (std::abs(velocimeter_ptr_->getTime() - (state_system_ptr_->getTime() - meas_ptr->scan_beg_time)) <= vel_update_time_diff_thresh_)) {
              Eigen::Vector3d v_wl_l_est = velocimeter_ptr_->getVelocityEstimated();
              Eigen::Matrix3d R_v_est = velocimeter_ptr_->getCovariance();
@@ -31,7 +35,7 @@
  
              filter_ptr_->updateByVelocity(state_system_ptr_,
                                            v_wl_l_est, R_v_est);
-@@ -212,6 +222,11 @@
+@@ -212,10 +225,16 @@
          }
      }
  
@@ -43,7 +47,22 @@
      // initialize map
      if (map_ptr_->isNeedInitializeMap()) {
          map_ptr_->initializeMap(state_system_ptr_,
-@@ -243,6 +258,82 @@
+                                 scan_down_lidar_ptr_);
++        if (camera_) camera_->processScan(*this, last_leg_rejected_);
+ 
+         return;
+     }
+@@ -227,6 +246,9 @@
+                                                      map_ptr_, nearest_points_,
+                                                      correspond_num_thresh_mapping_4d_);
+ 
++    // visual update on the same state, before the scan is written into the map
++    if (camera_) camera_->processScan(*this, last_leg_rejected_);
++
+     // transform current point cloud to world frame
+     if (!config_ptr_->use_doppler ||
+         (correspondence_num_ >= correspond_num_thresh_mapping_4d_)) {
+@@ -243,6 +265,84 @@
      time_processing_ = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count()) * 1.0e-3;
  }
  
@@ -65,6 +84,7 @@
 +        ++n;
 +    }
 +    if (n == 0) {
++        last_leg_rejected_ = false;
 +        if (leg_log_) *leg_log_ << t_end << ",0,nan,nan,nan,nan,0,0\n";
 +        return;
 +    }
@@ -108,6 +128,7 @@
 +        gate *= std::clamp(leg_m2_ema_ / 3.0, 1.0, leg_params_.adapt_max);
 +    }
 +    const bool accept = m2 < gate;
++    last_leg_rejected_ = !accept;
 +    if (accept) {
 +        Eigen::Matrix3d R_upd = R_leg;
 +        const double d = std::sqrt(m2);

@@ -56,28 +56,15 @@ Gravity `g = (0,0,-9.81)`, camera extrinsics `(R_BC, p_BC)` known. Features are 
 
 ## Shared-state fusion used here
 
-`tools/lvk_fuse.py` keeps the MSCKF IMU state and applies the FMCW-LIO pose as a gated 6-DoF measurement, together with the camera and leg updates. On the MuJoCo sequences this matches the LiDAR ATE (about 0.014–0.023 m). The scan-to-map itself still runs in FMCW-LIO; the C++ side-car below is the remaining in-filter port.
+`tools/lvk_fuse.py` keeps a separate MSCKF state and applies the FMCW-LIO pose as a gated 6-DoF measurement. `tools/run_lvk_tight.py` runs the side-car below: clones and the visual update sit on the FMCW-LIO covariance, and the IMU correction is written back before the pose is published. On the MuJoCo sequences the side-car ATE stays within 1 mm of FMCW-LIO + legs (`slab` 22 s 0.0130 m, `roof_boards` 0.0177 m, `slab` 40 s 0.0226 m).
 
-## Integration into FMCWLIO (C++ port still open)
+## Integration into FMCWLIO
 
-Not implemented because the C++ side could not be built or tested where this was written (no PCL/Eigen/cmake), and
-untested filter code is worse than none. Plan:
-
-1. `FMCWLIO` uses an iterated ESKF with a fixed-size covariance. A sliding window needs a growing one. Keep the existing
-   filter untouched and hold the window in a side-car: clone poses `(R_i, p_i)` plus a joint covariance
-   `[P_xx  P_xc; P_cx  P_cc]` where `P_xx` is the filter's own covariance (read through `filter_ptr_->getCovariance()`).
-   Cloning at scan end copies the pose block of `P_xx` (`dtheta`, `dp` are the first and fourth 3-blocks of the
-   FMCW-LIO state; check `StateBase` ordering).
-2. After each LiDAR iteration the filter's correction `dx` must be mapped to the cross-covariance
-   (`P_xc <- (I - K H) P_xc`). Easiest: expose `K` and `H` of the last `updateByLidar`/`updateByVelocity` and apply them to
-   the side-car. This is the invasive part.
-3. The feature update (`tools/msckf.py: _update_features`) is filter-agnostic: triangulate, null-space project, gate,
-   and apply as one `updateByVelocity`-style update with a custom `H` that spans `[state | clones]`. Port it to
-   Eigen as `msckf_update.hpp` (~150 lines: triangulate with LM, `Eigen::JacobiSVD` for `N`, chi² gate).
-4. Share the Doppler slip gate: the camera update should be skipped (or R inflated) on frames where the leg/Doppler
-   χ² test flags slip, since camera and legs are then in conflict.
-5. Validate first on `sim.record` sequences with the head camera of `sim/render_cam.py`, replacing
-   `tools/vio_frontend.py` tracks with a real KLT front end (OpenCV `calcOpticalFlowPyrLK`).
-   This path is implemented in `tools/vio_mujoco.py`. On a 22 s `slab` recording the MuJoCo
-   extrinsics (`P_BC = (0.08, 0, 0.46) m`) must be passed into the filter; using the synthetic
-   lever arm `(0.07, 0, 0.12)` made the same run diverge.
+The side-car is `fmcw_lio_standalone/src/msckf_sidecar.cpp`. The FMCW-LIO state is 18-dimensional
+`[dtheta, dv, dp, dbg, dba, dg]`. Each clone is `[dtheta, dp]`. The side-car stores `P_xc` and `P_cc`.
+Propagator and updater copies apply the same left maps to `P_xc` that the filter applies to `P_xx`.
+After the plane update, lost tracks are triangulated, null-space projected and gated, then the IMU
+block of the correction is written back with `applyErrorState` and `setFilterCovariance`.
+A rejected Doppler leg update skips that scan's visual update. Tracks are produced by
+`tools/dump_cam_tracks.py` from the MuJoCo head camera. On a 22 s `slab` recording the camera
+lever arm is `P_BC = (0.08, 0, 0.46) m`.
