@@ -1,0 +1,88 @@
+diff --git a/ov_msckf/src/run_simulation.cpp b/ov_msckf/src/run_simulation.cpp
+index 7b5ee4e..abcce8e 100644
+--- a/ov_msckf/src/run_simulation.cpp
++++ b/ov_msckf/src/run_simulation.cpp
+@@ -20,10 +20,14 @@
+  */
+ 
+ #include <csignal>
++#include <cstdlib>
++#include <fstream>
++#include <iomanip>
+ #include <memory>
+ 
+ #include "core/VioManager.h"
+ #include "sim/Simulator.h"
++#include "state/State.h"
+ #include "utils/colors.h"
+ #include "utils/dataset_reader.h"
+ #include "utils/print.h"
+@@ -50,6 +54,40 @@ std::shared_ptr<ROS2Visualizer> viz;
+ // Define the function to be called when ctrl-c (SIGINT) is sent to process
+ void signal_callback_handler(int signum) { std::exit(signum); }
+ 
++// ROS-free builds never call the visualizer, so dump IMU poses ourselves.
++static std::ofstream g_est, g_gt;
++static void dump_open() {
++  const char *est = std::getenv("OV_TUM_EST");
++  const char *gt = std::getenv("OV_TUM_GT");
++  if (est) {
++    g_est.open(est);
++    g_est << std::fixed << std::setprecision(9);
++  }
++  if (gt) {
++    g_gt.open(gt);
++    g_gt << std::fixed << std::setprecision(9);
++  }
++}
++static void dump_pose() {
++  if (!sys)
++    return;
++  auto state = sys->get_state();
++  double t = state->_timestamp;
++  if (g_est.is_open()) {
++    Eigen::Vector4d q = state->_imu->quat(); // JPL q_GtoI, xyzw
++    Eigen::Vector3d p = state->_imu->pos();
++    g_est << t << " " << p(0) << " " << p(1) << " " << p(2) << " " << q(0) << " " << q(1) << " " << q(2) << " " << q(3)
++          << "\n";
++  }
++  if (g_gt.is_open() && sim) {
++    Eigen::Matrix<double, 17, 1> s;
++    if (sim->get_state(t, s)) {
++      g_gt << s(0) << " " << s(5) << " " << s(6) << " " << s(7) << " " << s(1) << " " << s(2) << " " << s(3) << " "
++           << s(4) << "\n";
++    }
++  }
++}
++
+ // Main function
+ int main(int argc, char **argv) {
+ 
+@@ -129,6 +167,7 @@ int main(int argc, char **argv) {
+ 
+   // Initialize our filter with the groundtruth
+   sys->initialize_with_gt(imustate);
++  dump_open();
+ 
+   //===================================================================================
+   //===================================================================================
+@@ -167,6 +206,7 @@ int main(int argc, char **argv) {
+     if (hascam) {
+       if (buffer_timecam != -1) {
+         sys->feed_measurement_simulation(buffer_timecam, buffer_camids, buffer_feats);
++        dump_pose();
+ #if ROS_AVAILABLE == 1 || ROS_AVAILABLE == 2
+         viz->visualize();
+ #endif
+@@ -177,6 +217,11 @@ int main(int argc, char **argv) {
+     }
+   }
+ 
++  if (buffer_timecam != -1) {
++    sys->feed_measurement_simulation(buffer_timecam, buffer_camids, buffer_feats);
++    dump_pose();
++  }
++
+   // Final visualization
+ #if ROS_AVAILABLE == 1
+   viz->visualize_final();

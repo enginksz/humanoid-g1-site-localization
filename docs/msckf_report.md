@@ -110,8 +110,7 @@ v·d = 3 mm); I could not explain it in the time available, so a defect in the o
 the time-offset row as a flag for further investigation rather than a measured sensitivity; the rotation/translation rows are straightforward.
 Online calibration (OpenVINS-style) is not implemented.
 
-**Not done:** porting the MSCKF update into `FMCWLIO` (plan in `msckf_design.md`),
-OpenVINS, real G1 / FMCW recordings.
+**Still open:** a C++ port of the MSCKF update into the FMCW-LIO iESKF, and real G1 / FMCW recordings.
 
 ## Local verification after the review fixes
 
@@ -119,7 +118,7 @@ The items below were re-run on this machine after the covariance reset, timestam
 front-end mask fixes. They are shorter than the original 60 s / 5 seed tables, so they check
 correctness rather than replace those tables.
 
-- Unit tests: `pytest -q tests` → 7 passed.
+- Unit tests: `pytest -q tests` → 12 passed.
 - 20 s synthetic seed 0, ATE [m]: rich MSCKF+leg 0.015, sparse MSCKF+leg 0.023, image-front-end+leg 0.019 / 0.024.
 - 40 s blackout seed 0 (the 25–35 s camera outage is inside this duration): MSCKF 0.186, MSCKF+leg 0.024,
   image front end 0.254, image front end+leg 0.030. Vision alone still fails the outage; the leg channel keeps it bounded.
@@ -131,3 +130,13 @@ correctness rather than replace those tables.
 - Optional leg gates, 22 s, ATE [m]: `slab` default/Huber/adaptive = 0.013 / 0.013 / 0.013;
   `roof_boards` default/Huber/adaptive/both = 0.017 / 0.016 / 0.017 / 0.016.
 - Closed loop `slab` 20 s, `4d_leg`: no fall, max pose error 0.092 m.
+
+## Follow-up: OpenVINS, MuJoCo, fusion, calibration, roof constraints
+
+- OpenVINS ROS-free `run_simulation` on the same 20 s synthetic trajectory: ATE 0.235 m (seed 0) and 0.264 m (seed 1), end error 1.075 / 1.717 m. Same-seed rich and sparse dumps were identical; changing `num_pts` from 5 to 80 changed the feature count and left the pose file unchanged in this build.
+- MuJoCo head camera: `slab` 22 s MSCKF 0.125 m, MSCKF+leg 0.047 m; `roof_boards` 0.096 / 0.110 m; `slab` 40 s 0.181 / 0.097 m.
+- `tools/lvk_fuse.py` applies the FMCW-LIO pose as a 6-DoF update on the MSCKF state: `slab` 22 s 0.014 m, `roof_boards` 0.016–0.019 m, `slab` 40 s 0.023 m.
+- Injected 10 ms camera delay is recovered as −10 ms; ATE 0.453 → 0.025 m.
+- Five-seed MSCKF+leg raw RMSE: rich 0.059 [0.033, 0.108], sparse 0.218 [0.036, 0.569], blackout 0.069 [0.041, 0.104]. Sparse seed 4 diverged (max raw error 260 m).
+- 40 s slab leg gates: default/Huber/adaptive ATE 0.0227 / 0.0224 / 0.0227 m.
+- Roof baro/RTK/UWB: 22 s LIO stays 0.017 m with the updates disarmed; 0.04 m/s injected drift falls from 0.252 m to 0.040 m.

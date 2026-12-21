@@ -47,6 +47,15 @@ class Config:
     ext_rot_err_deg: float = 0.0   # sensitivity study: wrong camera-IMU rotation (about y axis)
     ext_trans_err: float = 0.0     # [m] wrong camera-IMU translation along x
     time_offset: float = 0.0       # [s] camera timestamps late by this much
+    use_lidar: bool = False        # FMCW-LIO pose measurement on the same IMU state
+    lidar_pos_sigma: float = 0.03  # [m]
+    lidar_rot_sigma: float = 0.017 # [rad] ~1 deg
+    lidar_gate: float = 16.81      # chi2 99 %, 6 dof
+    use_abs: bool = False          # baro / RTK / UWB
+    rtk_sigma: float = 0.03
+    baro_sigma: float = 0.25
+    uwb_sigma: float = 0.12
+    abs_gate: float = 16.81
 
 
 class MSCKF:
@@ -61,7 +70,8 @@ class MSCKF:
         self.tracks: dict[int, list] = {}      # tid -> [(clone_uid, uv_normalised)]
         self.clones: list[dict] = []
         self.uid = 0
-        self.stats = dict(n_updates=0, n_feat=0, n_rej_tri=0, n_rej_chi=0, leg_acc=0, leg_rej=0)
+        self.stats = dict(n_updates=0, n_feat=0, n_rej_tri=0, n_rej_chi=0, leg_acc=0, leg_rej=0,
+                          lidar_acc=0, lidar_rej=0, abs_acc=0, abs_rej=0)
 
     # ---------------------------------------------------------------- init
     def init_static(self, gyro, acc, R_gt0_yaw, p0):
@@ -253,14 +263,18 @@ class MSCKF:
             self._ekf_update(np.vstack(rows_H), np.concatenate(rows_r), self.sig ** 2)
 
     def _ekf_update(self, H, r, var):
+        scalar = np.isscalar(var) or (isinstance(var, np.ndarray) and var.ndim == 0)
+        Rm = np.eye(H.shape[0]) * float(var) if scalar else np.asarray(var, float)
         if H.shape[0] > H.shape[1]:       # QR compression
             Q, Rr = np.linalg.qr(H)
             H, r = Rr, Q.T @ r
-        S = H @ self.P @ H.T + np.eye(H.shape[0]) * var
+            # QR mixes residual rows, so R must follow the compressed measurement
+            Rm = np.eye(H.shape[0]) * float(var) if scalar else Q.T @ Rm @ Q
+        S = H @ self.P @ H.T + Rm
         K = np.linalg.solve(S, H @ self.P).T
         dx = K @ r
         IKH = np.eye(self.P.shape[0]) - K @ H
-        self.P = IKH @ self.P @ IKH.T + K @ K.T * var
+        self.P = IKH @ self.P @ IKH.T + K @ Rm @ K.T
         self.P = 0.5 * (self.P + self.P.T)
         self._inject(dx)
         self._reset_covariance(dx)
@@ -309,6 +323,69 @@ class MSCKF:
         self.stats["leg_acc"] += 1
         self._ekf_update(H, r, var)
 
+    def _gated_update(self, H, r, Rm, gate, acc_key, rej_key):
+        S = H @ self.P @ H.T + Rm
+        try:
+            chi = float(r @ np.linalg.solve(S, r))
+        except np.linalg.LinAlgError:
+            self.stats[rej_key] += 1
+            return False
+        if chi > gate:
+            self.stats[rej_key] += 1
+            return False
+        self.stats[acc_key] += 1
+        self._ekf_update(H, r, Rm)
+        return True
+
+    def update_pose(self, p_m, R_m):
+        """LiDAR (or other) 6-DoF pose of the IMU, already in the filter world frame."""
+        n = self.P.shape[0]
+        r = np.concatenate([so3_log(self.R.T @ np.asarray(R_m, float)),
+                            np.asarray(p_m, float) - self.p])
+        H = np.zeros((6, n))
+        H[0:3, 0:3] = np.eye(3)
+        H[3:6, 12:15] = np.eye(3)
+        Rm = np.diag([self.c.lidar_rot_sigma ** 2] * 3 + [self.c.lidar_pos_sigma ** 2] * 3)
+        return self._gated_update(H, r, Rm, self.c.lidar_gate, "lidar_acc", "lidar_rej")
+
+    def update_rtk(self, p_m):
+        n = self.P.shape[0]
+        r = np.asarray(p_m, float) - self.p
+        H = np.zeros((3, n))
+        H[:, 12:15] = np.eye(3)
+        return self._gated_update(H, r, np.eye(3) * self.c.rtk_sigma ** 2, 11.34, "abs_acc", "abs_rej")
+
+    def update_baro(self, z_m, bias=0.0):
+        n = self.P.shape[0]
+        r = np.array([float(z_m) - float(bias) - self.p[2]])
+        H = np.zeros((1, n))
+        H[0, 14] = 1.0
+        return self._gated_update(H, r, np.array([[self.c.baro_sigma ** 2]]), 6.63, "abs_acc", "abs_rej")
+
+    def update_uwb(self, ranges, anchors):
+        ranges = np.asarray(ranges, float)
+        anchors = np.asarray(anchors, float)
+        rows_H, rows_r = [], []
+        n = self.P.shape[0]
+        for rng, a in zip(ranges, anchors):
+            if not np.isfinite(rng):
+                continue
+            d = self.p - a
+            dist = float(np.linalg.norm(d))
+            if dist < 1e-3:
+                continue
+            H = np.zeros((1, n))
+            H[0, 12:15] = d / dist
+            rows_H.append(H)
+            rows_r.append(float(rng - dist))
+        if not rows_H:
+            return False
+        H = np.vstack(rows_H)
+        r = np.asarray(rows_r, float)
+        Rm = np.eye(len(r)) * self.c.uwb_sigma ** 2
+        gate = chi2_95(max(len(r), 1)) * (self.c.abs_gate / 12.59)
+        return self._gated_update(H, r, Rm, gate, "abs_acc", "abs_rej")
+
     # ---------------------------------------------------------------- per camera frame
     def process_frame(self, t, ids, uv_px):
         self.augment(t)
@@ -334,6 +411,30 @@ class MSCKF:
             self.tracks.pop(tid, None)
         if marg:
             self._remove_clone(0)
+
+
+def _nearest(t_query, t, tol):
+    t = np.asarray(t, float)
+    if t.size == 0:
+        return None
+    k = int(np.clip(np.searchsorted(t, t_query), 1, len(t) - 1))
+    k = k - 1 if abs(t[k - 1] - t_query) < abs(t[k] - t_query) else k
+    return k if abs(t[k] - t_query) <= tol else None
+
+
+def _apply_abs(f, t_now, data):
+    if data.get("rtk_t") is not None:
+        k = _nearest(t_now, data["rtk_t"], 0.06)
+        if k is not None:
+            f.update_rtk(data["rtk_p"][k])
+    if data.get("baro_t") is not None:
+        k = _nearest(t_now, data["baro_t"], 0.06)
+        if k is not None:
+            f.update_baro(data["baro_z"][k], data.get("baro_bias", 0.0))
+    if data.get("uwb_t") is not None:
+        k = _nearest(t_now, data["uwb_t"], 0.06)
+        if k is not None:
+            f.update_uwb(data["uwb_r"][k], data["uwb_anchors"])
 
 
 def interp_pose(t_query, t, p, R):
@@ -399,6 +500,11 @@ def run(data, cfg: Config, verbose=False):
         f.process_frame(t_now, ids, uv)
         if cfg.use_leg and same_time:
             f.update_leg(data["legv"][ci])
+        if cfg.use_lidar and data.get("lidar_t") is not None:
+            p_l, R_l = interp_pose(t_now, data["lidar_t"], data["lidar_p"], data["lidar_R"])
+            f.update_pose(p_l, R_l)
+        if cfg.use_abs:
+            _apply_abs(f, t_now, data)
         pg, Rg = interp_pose(t_now, gt_t, gt_p, gt_R)
         out_t.append(t_now); out_p.append(f.p.copy()); out_R.append(f.R.copy())
         ep = f.p - pg

@@ -105,20 +105,25 @@ python3 tools/nav_bench.py --scene nav_clutter --seeds 0 1 2 3 4    # navigation
 python3 -m sim.closed_loop --scene outdoor --est 4d_leg --nav mppi --nav-dyn doppler+raycast --out results/x
 python3 tools/vio_bench.py --seeds 0 --duration 20 --out results/vio_short
 MUJOCO_GL=egl python3 tools/vio_mujoco.py --seq data/slab --out results/slab/msckf
+./scripts/build_openvins.sh
+OMP_NUM_THREADS=1 python3 tools/openvins/run_compare.py --seeds 0 --duration 20 --out results/vio_openvins
+MUJOCO_GL=egl python3 tools/lvk_fuse.py --seq data/slab --lio results/slab/fmcw4d_leg/poses_tum.txt --out results/slab/lvk
+python3 tools/abs_fuse.py --seq data/roof_boards --lio results/roof_boards/fmcw4d_leg/poses_tum.txt --out results/roof_boards/abs_fuse
 ```
 
 ![MuJoCo G1 on the dynamic building floor](figures/mujoco_dynamic.gif)
 
-## Future Work
-Potential extensions include:
-- Visual feature tracking / visual odometry (MSCKF in `tools/msckf.py`; MuJoCo head-camera run in `tools/vio_mujoco.py`; OpenVINS comparison still open)
-- Visual-inertial constraints (MSCKF + leg velocity stays near 0.02–0.05 m ATE on the synthetic walk and on a 22 s MuJoCo slab run)
-- Tightly coupled LiDAR-visual-kinematic state estimation (porting plan for `FMCWLIO` in `docs/msckf_design.md`; not implemented)
-- Camera-LiDAR calibration and synchronization (`tools/vio_timecalib.py` recovers a 0 ms offset on a synchronised sequence; 10 ms of unmodelled delay still costs ~0.45 m ATE because the image is fused at the wrong pose)
-- Validation on real G1 / FMCW LiDAR recordings (everything here is simulated)
-- More seeds (`tools/aggregate.py` now reports 95 % bootstrap CIs via `tools/stats.py`)
-- Optional leg-update modes (`leg/huber=true`, `leg/adaptive_gate=true`) ran on 22 s `slab` and `roof_boards` sequences with ATE within 1 mm of the default gate; longer multi-seed runs are still open
-- Barometer / GNSS-RTK / UWB absolute constraints for the feature-poor roof scene
+## Follow-up measurements
+
+These are simulated. Real G1 / FMCW recordings were not on this machine.
+
+- **OpenVINS**, same synthetic trajectory, own simulator measurements, 20 s: ATE 0.235 m (seed 0) and 0.264 m (seed 1). Our MSCKF on the matched 20 s walk is 0.028 m rich / 0.263 m sparse; MSCKF+leg is 0.039 / 0.054 m. OpenVINS `num_pts` 20 vs 150 did not change the dumped poses in this build.
+- **MuJoCo head camera**, ATE [m]: `slab` 22 s MSCKF 0.125, MSCKF+leg 0.047; `roof_boards` 22 s MSCKF 0.096, MSCKF+leg 0.110 (sliding sheets); `slab` 40 s MSCKF 0.181, MSCKF+leg 0.097.
+- **Shared-state LiDAR–visual–leg fusion** (`tools/lvk_fuse.py`): FMCW-LIO pose updates on the MSCKF state. ATE [m]: `slab` 22 s 0.014, `roof_boards` 0.016–0.019, `slab` 40 s 0.023. The scan-to-map still runs inside FMCW-LIO.
+- **Camera delay**: injecting 10 ms is recovered as −10 ms; ATE falls from 0.453 m to 0.025 m. LiDAR-vs-GT clock search on the 22 s roof is flat within 1 mm from −10 to 0 ms.
+- **Five seeds**, MSCKF+leg, raw RMSE [m]: rich 20 s 0.059 [0.033, 0.108], sparse 20 s 0.218 [0.036, 0.569] (seed 4 diverged), blackout 40 s 0.069 [0.041, 0.104].
+- **Huber / adaptive leg gate**, ATE [m]: 40 s `slab` default/Huber/adaptive = 0.0227 / 0.0224 / 0.0227; seed-1 22 s `slab` default/Huber = 0.0131 / 0.0132.
+- **Baro / RTK / UWB on the roof** (`tools/abs_fuse.py`): the 22 s LIO is already 0.017 m, so the absolute updates stay disarmed and ATE stays 0.017 m. With 0.04 m/s injected LIO drift, ATE falls from 0.252 m to 0.040 m.
 
 
 ## Licenses

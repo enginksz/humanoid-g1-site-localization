@@ -54,7 +54,11 @@ Gravity `g = (0,0,-9.81)`, camera extrinsics `(R_BC, p_BC)` known. Features are 
 - Synthetic tracks (no image front end, no occlusion): KLT/descriptor failures are only modelled as 1 % gross
   outliers, 3 % per-frame drop-outs and finite track length.
 
-## Integration into FMCWLIO (design only, not implemented)
+## Shared-state fusion used here
+
+`tools/lvk_fuse.py` keeps the MSCKF IMU state and applies the FMCW-LIO pose as a gated 6-DoF measurement, together with the camera and leg updates. On the MuJoCo sequences this matches the LiDAR ATE (about 0.014–0.023 m). The scan-to-map itself still runs in FMCW-LIO; the C++ side-car below is the remaining in-filter port.
+
+## Integration into FMCWLIO (C++ port still open)
 
 Not implemented because the C++ side could not be built or tested where this was written (no PCL/Eigen/cmake), and
 untested filter code is worse than none. Plan:
