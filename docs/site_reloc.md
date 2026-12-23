@@ -2,7 +2,8 @@
 
 The robot is switched on somewhere on a site it surveyed a week ago. Since then pallets, partition walls, scaffolding
 and machines have moved. From a single head-camera image and a single standing LiDAR scan it has to say where it is,
-or say that it does not know, and then label that frame (depth and what changed) against the old map.
+or say that it does not know and walk a few metres before trying again. Each localized frame is then labelled
+(depth and what changed) against the old map.
 
 ![relocalization examples](../figures/reloc.gif)
 
@@ -35,9 +36,57 @@ or say that it does not know, and then label that frame (depth and what changed)
 - The one accept above 25 cm is a 29 cm / 0.8° near miss at the correct place.
 - Two earlier day-7 sets, looked at while designing the rule, give 52 % localized and one real failure: an 18 m
   camera-only hypothesis in a repeated bay with no competing LiDAR hypothesis.
-- Time per query on a GTX 1660 Ti: about 13 s (MASt3R 3.3 s, Python LiDAR search 5.6 s, camera check 2.8 s).
+- Time per query: see [Latency](#latency).
 
 ![held-out queries](../figures/reloc_topdown.png)
+
+## Walking a few metres before deciding
+
+Half of the declines are places the single scan cannot tell apart. Here the robot does not guess: it walks towards
+a free spot about 6 m away and decides again after 1, 2, 4 and 6 m. The odometry carries every start hypothesis
+along the walk, the scans gathered so far are matched against the map from each of them, and the LiDAR search is
+repeated on that submap. The first frame uses the frozen single-shot rule above; the walking steps use one LiDAR
+margin rule tuned on 120 walks from the tuning sets (no wrong accepts allowed). Test: the 120 held-out starts.
+
+| odometry during the walk | start | ≤ 1 m | ≤ 2 m | ≤ 4 m | ≤ 6 m | accepted with error > 25 cm |
+|---|---|---|---|---|---|---|
+| IMU + legs (no LiDAR) | 49 % | 65 % | 67 % | 68 % | 69 % | 1.7 % |
+| **FMCW-LIO (IMU, Doppler, legs)** | 49 % | **68 %** | **69 %** | **73 %** | **74 %** [66, 81] | **0.8 %** |
+
+- With FMCW-LIO the walk adds no wrong accept; the one above 25 cm is the same 29 cm near miss at the start.
+  Median error of localized walks: 1.3 cm.
+- Over the ~6 m walks, FMCW-LIO drifts 2.4 cm and 0.3° (median); IMU + legs alone 23 cm and 2.6°. The yaw drift
+  smears the submap, so with IMU + legs the gain stops after a metre or two, and it accepts one 180° flip.
+- The true pose is among the hypotheses in 83 % of starts and 87–90 % after walking, which bounds what any
+  decision rule can reach here. 4 of the 120 starts had no free direction to walk and count as declined.
+- Camera evidence on the walking steps did not add anything beyond the LiDAR margin (70 % at 6 m).
+- An earlier version re-tuned the first-frame rule on the 120 tuning walks as well. It accepted 3 wrong start poses
+  on the test walks (two of them 14–20 m away), all through a looser camera confirmation. The table uses the
+  single-shot rule that was fixed before any walk was recorded.
+
+![walking](../figures/reloc_walk.png)
+
+## Latency
+
+GTX 1660 Ti and a 12-thread laptop CPU, 30 held-out queries, median per query:
+
+| stage | first version | C++ search | + overlap, early exit |
+|---|---|---|---|
+| retrieval (DINOv2) | 0.09 s | 0.09 s | 0.09 s |
+| MASt3R matching + PnP | 3.6 s | 3.6 s | 3.6 s |
+| ICP check of camera poses | 0.4 s | 0.4 s | 0.4 s |
+| LiDAR global search | 5.7 s | **0.8 s** | runs during MASt3R |
+| camera check (MASt3R on a covisible frame) | 2.8 s | 2.8 s | skipped when the LiDAR margin decides |
+| **total** | **13.0 s** | **7.9 s** | **4.8 s** (p90 7.4 s) |
+
+- The LiDAR search is the correlative scoring over 72 headings × 3100 cells, now an OpenMP kernel. It gives the
+  same scores and the same decisions on all 30 queries.
+- Early exit: the camera check only runs when the LiDAR margin alone is not enough. Over all 480 stored queries
+  this never added a wrong accept; on the test set it turns 2 declines into correct poses. The tables above keep
+  the full rule.
+- While walking, one update (search plus carrying the hypotheses) takes 2.2 s.
+- MASt3R runs in fp32: this GPU has no tensor cores, and fp16 was slower. On a newer GPU or a Jetson Orin the
+  camera part is the one to measure next.
 
 ## Labels on the localized frames
 
@@ -58,6 +107,7 @@ from floor at grazing angles and the edges of columns.
 
 ## Limits
 
-- Simulated site, simulated sensors, a static robot. Real images and a real scan would be noisier.
+- Simulated site and sensors. The walks use the same physics, walking policy and FMCW-LIO as the rest of the
+  repository; real images and real scans would be noisier.
 - MASt3R weights are CC BY-NC-SA (non-commercial). DINOv2 is Apache-2.0.
 - The code for this part is not published in this repository yet.
