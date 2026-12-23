@@ -69,6 +69,21 @@ The start-up gravity error turns into a 2–3 m pose error, the map built with t
 phantom walls, and the robot stops or falls. On the feature-rich building floor both configurations complete 5 / 5:
 the difference appears exactly where sensing is weak.
 
+**Relocalization on a changed site** (one image + one standing scan, robot set down anywhere on day 7, day-0 map;
+120 held-out queries)
+
+| | localized (< 25 cm, 2°) | accepted with error > 25 cm |
+|---|---|---|
+| camera only (MASt3R) | 43 % | 5.8 % |
+| LiDAR scan only | 43 % | 0.8 % |
+| **camera + LiDAR** | **49 %** | **0.8 %** (one 29 cm near miss) |
+
+The rest are declined, mostly 6 m column-grid aliases. Each localized frame is then labelled against the old map:
+depth error on changed pixels drops from 28 % (old map) to 0.5 %, and the change mask reaches 83 % precision.
+Details: [`docs/site_reloc.md`](docs/site_reloc.md).
+
+![relocalization](figures/reloc.gif)
+
 ---
 
 ## What is in here
