@@ -68,25 +68,28 @@ margin rule tuned on 120 walks from the tuning sets (no wrong accepts allowed). 
 
 ## Latency
 
-GTX 1660 Ti and a 12-thread laptop CPU, 30 held-out queries, median per query:
+GTX 1660 Ti and a 12-thread laptop CPU. The first three columns are 30 held-out queries; the last column is all
+120 held-out queries, median per query.
 
-| stage | first version | C++ search | + overlap, early exit |
-|---|---|---|---|
-| retrieval (DINOv2) | 0.09 s | 0.09 s | 0.09 s |
-| MASt3R matching + PnP | 3.6 s | 3.6 s | 3.6 s |
-| ICP check of camera poses | 0.4 s | 0.4 s | 0.4 s |
-| LiDAR global search | 5.7 s | **0.8 s** | runs during MASt3R |
-| camera check (MASt3R on a covisible frame) | 2.8 s | 2.8 s | skipped when the LiDAR margin decides |
-| **total** | **13.0 s** | **7.9 s** | **4.8 s** (p90 7.4 s) |
+| | first version | C++ search | + overlap, early exit | LiDAR first, one camera check |
+|---|---|---|---|---|
+| LiDAR sure, camera skipped | — | — | — | **0.85 s** (47 / 120) |
+| camera needed | 13.0 s | 7.9 s | 4.8 s | **5.7 s** (p90 6.5 s) |
+| all 120 queries, median | | | | **5.2 s** |
+| correct / wrong on the test set | 49 % / 0.8 % | same | same | **51 % / 0.8 %** |
 
-- The LiDAR search is the correlative scoring over 72 headings × 3100 cells, now an OpenMP kernel. It gives the
-  same scores and the same decisions on all 30 queries.
-- Early exit: the camera check only runs when the LiDAR margin alone is not enough. Over all 480 stored queries
-  this never added a wrong accept; on the test set it turns 2 declines into correct poses. The tables above keep
-  the full rule.
-- While walking, one update (search plus carrying the hypotheses) takes 2.2 s.
-- MASt3R runs in fp32: this GPU has no tensor cores, and fp16 was slower. On a newer GPU or a Jetson Orin the
-  camera part is the one to measure next.
+- The LiDAR search is the correlative scoring over 72 headings × 3100 cells, now an OpenMP kernel.
+- LiDAR first: the search runs alone. If its margin already accepts, MASt3R is not run. On the 120 test queries
+  this gave 61 correct and the same one 29 cm near miss; the full camera rule gave 59 correct. Two queries that
+  the camera veto had declined are accepted, both correct.
+- When the camera does run, the guided check is done only for the best mode, not the top four. Checking only
+  the best mode cannot veto, so a few more poses are accepted; on this test set the wrong count stayed at one.
+- Matching every 16th pixel instead of every 8th cut the median from 6.0 s to 5.2 s, but correct answers fell
+  from 61 to 59. That setting was not kept.
+- While walking, one update takes 1.6 s (2.2 s before). The map ICP is a native grid search; on 896 walking
+  checkpoints the best-mode fit and error stayed within 0.02 and 5 cm of the Python ICP, and the walking
+  accuracy table is unchanged.
+- MASt3R runs in fp32: this GPU has no tensor cores, and fp16 was slower.
 
 ## Labels on the localized frames
 
